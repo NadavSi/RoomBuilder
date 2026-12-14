@@ -10,9 +10,10 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import com.roombuilder.app.engine.CameraPose
+import com.roombuilder.app.engine.SurfaceSynth
+import com.roombuilder.app.model.P2
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.RoomSettings
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
@@ -25,9 +26,16 @@ data class RoomView(val yawDeg: Float = 0f, val pitchDeg: Float = 18f, val zoom:
 /** A photo the room is textured from: where its camera stood (in the shared reference's plane) and its size in pixels. */
 class RoomSource(val pose: CameraPose, val w: Int, val h: Int)
 
+/** A photo's pixels for texturing: ARGB at [scale] pixels per photo pixel, and what was brushed out (true = erased). */
+class SourcePixels(val px: IntArray, val w: Int, val h: Int, val scale: Float, val erased: BooleanArray?)
+
+/** A surface's texture, square-on: [bitmap] spans the whole surface. [photographed] is the share a photo really shows. */
+class SurfaceTexture(val bitmap: Bitmap, val photographed: Float, val source: Int)
+
 /**
- * The room as a box (back wall, side walls, floor, ceiling), each surface cut into tiles, each tile
- * textured from the photo that sees it largest, with the build standing in it.
+ * The room as a box (back wall, side walls, floor, ceiling) with the build standing in it. Each
+ * surface gets one texture, straightened out of the one photo that shows most of it; whatever that
+ * photo doesn't show is grown from what it does (see [SurfaceSynth]).
  *
  * World coordinates, mm: x right along the back wall, y up from the floor, z out from the back wall
  * into the room. The main photo's reference plane is the back wall: plane (X, Y, Z) ↔ world
@@ -40,12 +48,17 @@ class RoomScene(
     val floorV: Double,
     val sources: List<RoomSource>,
 ) {
-    /** One tile: corners in world mm, the photo it's taken from (−1 for none), and those corners in that photo's pixels. */
-    class Tile(val corners: Array<DoubleArray>, val src: Int, val photoPts: FloatArray)
-
-    /** A face of the room box. It shows when the eye is on its inner side along [axis]. */
-    class Wall(val name: String, val axis: Int, val at: Double, val inward: Int, val corners: Array<DoubleArray>, val tiles: List<Tile>, val baseColor: Int) {
+    /**
+     * A face of the room box: the points origin + u·s + v·t for s, t in 0..1. It shows when the eye
+     * is on its inner side along [axis].
+     */
+    class Wall(val name: String, val axis: Int, val at: Double, val inward: Int,
+               val origin: DoubleArray, val u: DoubleArray, val v: DoubleArray, val baseColor: Int) {
         fun facing(eye: DoubleArray) = (eye[axis] - at) * inward > 0
+        fun point(s: Double, t: Double) = DoubleArray(3) { origin[it] + u[it] * s + v[it] * t }
+        val corners get() = arrayOf(point(0.0, 0.0), point(1.0, 0.0), point(1.0, 1.0), point(0.0, 1.0))
+        val widthMm get() = len(u)
+        val heightMm get() = len(v)
     }
 
     val x0 = room.centerMm - room.widthMm / 2
@@ -58,54 +71,64 @@ class RoomScene(
         val w = room.widthMm; val h = room.heightMm; val d = room.depthMm
         fun v(x: Double, y: Double, z: Double) = doubleArrayOf(x, y, z)
         listOf(
-            // name, axis, at, inward, origin, u, v
-            Triple("Back wall", Triple(2, 0.0, 1), Triple(v(x0, 0.0, 0.0), v(w, 0.0, 0.0), v(0.0, h, 0.0))) to Color.rgb(236, 231, 222),
-            Triple("Floor", Triple(1, 0.0, 1), Triple(v(x0, 0.0, 0.0), v(w, 0.0, 0.0), v(0.0, 0.0, d))) to Color.rgb(196, 178, 150),
-            Triple("Ceiling", Triple(1, h, -1), Triple(v(x0, h, 0.0), v(w, 0.0, 0.0), v(0.0, 0.0, d))) to Color.rgb(246, 244, 239),
-            Triple("Left wall", Triple(0, x0, 1), Triple(v(x0, 0.0, 0.0), v(0.0, 0.0, d), v(0.0, h, 0.0))) to Color.rgb(228, 223, 214),
-            Triple("Right wall", Triple(0, x1, -1), Triple(v(x1, 0.0, 0.0), v(0.0, 0.0, d), v(0.0, h, 0.0))) to Color.rgb(228, 223, 214),
-        ).map { (def, color) ->
-            val (name, side, geo) = def
-            val (o, u, vv) = geo
-            fun at(s: Double, t: Double) = DoubleArray(3) { o[it] + u[it] * s + vv[it] * t }
-            val nu = ceil(len(u) / TILE_MM).toInt().coerceIn(1, MAX_TILES)
-            val nv = ceil(len(vv) / TILE_MM).toInt().coerceIn(1, MAX_TILES)
-            val tiles = ArrayList<Tile>(nu * nv)
-            for (j in 0 until nv) for (i in 0 until nu) {
-                val c = arrayOf(
-                    at(i.toDouble() / nu, j.toDouble() / nv), at((i + 1.0) / nu, j.toDouble() / nv),
-                    at((i + 1.0) / nu, (j + 1.0) / nv), at(i.toDouble() / nu, (j + 1.0) / nv),
-                )
-                tiles += pickSource(c, side.first, side.second, side.third)
-            }
-            Wall(name, side.first, side.second, side.third, arrayOf(at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)), tiles, color)
-        }
+            Wall("Back wall", 2, 0.0, 1, v(x0, 0.0, 0.0), v(w, 0.0, 0.0), v(0.0, h, 0.0), Color.rgb(236, 231, 222)),
+            Wall("Floor", 1, 0.0, 1, v(x0, 0.0, 0.0), v(w, 0.0, 0.0), v(0.0, 0.0, d), Color.rgb(196, 178, 150)),
+            Wall("Ceiling", 1, h, -1, v(x0, h, 0.0), v(w, 0.0, 0.0), v(0.0, 0.0, d), Color.rgb(246, 244, 239)),
+            Wall("Left wall", 0, x0, 1, v(x0, 0.0, 0.0), v(0.0, 0.0, d), v(0.0, h, 0.0), Color.rgb(228, 223, 214)),
+            Wall("Right wall", 0, x1, -1, v(x1, 0.0, 0.0), v(0.0, 0.0, d), v(0.0, h, 0.0), Color.rgb(228, 223, 214)),
+        )
     }
 
-    /** The photo that shows this tile biggest, whole and from the room's side; or none. */
-    private fun pickSource(c: Array<DoubleArray>, axis: Int, at: Double, inward: Int): Tile {
-        var best = -1; var bestArea = 0.0; var bestPts: FloatArray? = null
-        sources.forEachIndexed { si, s ->
-            val eye = toWorld(s.pose.eye)
-            if ((eye[axis] - at) * inward <= 0) return@forEachIndexed
-            val pts = FloatArray(8)
-            for (k in 0 until 4) {
-                val p = toPlane(c[k])
-                val px = s.pose.project(p[0], p[1], p[2]) ?: return@forEachIndexed
-                val mx = s.w * 0.01f; val my = s.h * 0.01f
-                if (px.x < -mx || px.x > s.w + mx || px.y < -my || px.y > s.h + my) return@forEachIndexed
-                pts[k * 2] = px.x; pts[k * 2 + 1] = px.y
-            }
-            val area = abs(shoelace(pts))
-            if (area > bestArea) { best = si; bestArea = area; bestPts = pts }
-        }
-        return Tile(c, best, bestPts ?: FloatArray(8))
+    /** Where a world point shows in source photo [si], photo pixels; null if behind its camera. */
+    fun photoPoint(si: Int, world: DoubleArray): P2? {
+        val p = toPlane(world)
+        return sources[si].pose.project(p[0], p[1], p[2])
     }
 
-    /** How much of the room the photos cover, 0..1, by tile count. */
-    fun coverage(): Float {
-        val all = walls.flatMap { it.tiles }
-        return if (all.isEmpty()) 0f else all.count { it.src >= 0 }.toFloat() / all.size
+    /** Texture size for a wall, texels across and up: about 4 mm a texel, at most [MAX_TEX] on the long side. */
+    fun textureSize(wall: Wall): Pair<Int, Int> {
+        val mmPer = maxOf(MM_PER_TEXEL, maxOf(wall.widthMm, wall.heightMm) / MAX_TEX)
+        return ceil(wall.widthMm / mmPer).toInt().coerceAtLeast(8) to ceil(wall.heightMm / mmPer).toInt().coerceAtLeast(8)
+    }
+
+    /**
+     * Each wall's texture. Slow (a second or so): call off the main thread. [photos] holds each
+     * source's pixels, or null to leave it out.
+     */
+    fun buildTextures(photos: List<SourcePixels?>): List<SurfaceTexture> = walls.map { wall ->
+        val (tw, th) = textureSize(wall)
+        fun sample(si: Int, s: Double, t: Double, sp: SourcePixels): Int? {
+            val src = sources[si]
+            val eye = toWorld(src.pose.eye)
+            if ((eye[wall.axis] - wall.at) * wall.inward <= 0) return null
+            val q = photoPoint(si, wall.point(s, t)) ?: return null
+            val x = q.x * sp.scale; val y = q.y * sp.scale
+            if (x < 0f || y < 0f || x > sp.w - 1f || y > sp.h - 1f) return null
+            val ix = x.toInt().coerceAtMost(sp.w - 2); val iy = y.toInt().coerceAtMost(sp.h - 2)
+            if (sp.erased != null && sp.erased[(y.toInt()) * sp.w + x.toInt()]) return null
+            return bilinear(sp.px, sp.w, ix, iy, x - ix, y - iy)
+        }
+        // the photo that shows most of this wall, judged on a coarse grid
+        var best = -1; var bestN = 0
+        photos.forEachIndexed { si, sp ->
+            sp ?: return@forEachIndexed
+            var n = 0
+            for (j in 0 until 24) for (i in 0 until 24) if (sample(si, (i + 0.5) / 24, (j + 0.5) / 24, sp) != null) n++
+            if (n > bestN) { best = si; bestN = n }
+        }
+        val px = IntArray(tw * th)
+        val valid = BooleanArray(tw * th)
+        if (best >= 0) {
+            val sp = photos[best]!!
+            for (j in 0 until th) for (i in 0 until tw) {
+                // texture rows run top-down; t runs up the wall (or out from it on the floor and ceiling)
+                val c = sample(best, (i + 0.5) / tw, 1 - (j + 0.5) / th, sp) ?: continue
+                px[j * tw + i] = c; valid[j * tw + i] = true
+            }
+        }
+        val nValid = valid.count { it }
+        val filled = SurfaceSynth.fill(px, tw, th, valid, wall.baseColor or (0xFF shl 24))
+        SurfaceTexture(Bitmap.createBitmap(filled, tw, th, Bitmap.Config.ARGB_8888), nValid.toFloat() / (tw * th), best)
     }
 
     // ---- camera ----
@@ -135,39 +158,15 @@ class RoomScene(
 
     // ---- drawing ----
 
-    private var colorCache: Pair<List<Bitmap?>, IntArray>? = null
-
-    /** Each wall's plain colour where no photo shows it: the average of what the photos show of it. */
-    private fun wallColors(tex: List<Bitmap?>): IntArray {
-        colorCache?.let { (t, c) -> if (t == tex) return c }
-        val out = IntArray(walls.size) { i ->
-            var r = 0L; var g = 0L; var b = 0L; var n = 0
-            for (t in walls[i].tiles) {
-                if (t.src < 0) continue
-                val bm = tex.getOrNull(t.src) ?: continue
-                val k = bm.width.toFloat() / sources[t.src].w
-                val px = ((t.photoPts[0] + t.photoPts[2] + t.photoPts[4] + t.photoPts[6]) / 4 * k).toInt().coerceIn(0, bm.width - 1)
-                val py = ((t.photoPts[1] + t.photoPts[3] + t.photoPts[5] + t.photoPts[7]) / 4 * k).toInt().coerceIn(0, bm.height - 1)
-                val c = bm.getPixel(px, py)
-                r += Color.red(c); g += Color.green(c); b += Color.blue(c); n++
-            }
-            if (n < 3) walls[i].baseColor else Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
-        }
-        colorCache = tex to out
-        return out
-    }
-
     /**
-     * Draws the room and the build. [tex] holds each source's photo (already cleaned of erased
-     * objects), at any scale; null draws that source's tiles in plain colour.
+     * Draws the room and the build. [tex] holds each wall's texture (from [buildTextures]); a
+     * missing one is drawn in the wall's plain colour.
      */
-    fun draw(canvas: Canvas, rect: RectF, v: RoomView, tex: List<Bitmap?>, opacity: Float = 1f, density: Float = 1f) {
+    fun draw(canvas: Canvas, rect: RectF, v: RoomView, tex: List<SurfaceTexture?>, opacity: Float = 1f, density: Float = 1f) {
         val cam = Cam(v, rect)
         canvas.save()
         canvas.clipRect(rect)
         canvas.drawColor(Color.rgb(247, 244, 238))
-        val colors = wallColors(tex)
-        val shaders = tex.map { bm -> bm?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) } }
         val texPaint = Paint().apply { isFilterBitmap = true; isAntiAlias = false }
         val flat = Paint().apply { isAntiAlias = false; style = Paint.Style.FILL }
         val path = Path()
@@ -176,32 +175,34 @@ class RoomScene(
 
         walls.forEachIndexed { wi, wall ->
             if (!wall.facing(cam.eye)) return@forEachIndexed
-            for (t in wall.tiles) {
+            val t = tex.getOrNull(wi)
+            val shader = t?.let { BitmapShader(it.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            val tw = t?.bitmap?.width ?: 1; val th = t?.bitmap?.height ?: 1
+            // in pieces, so a wall reaching behind the eye still draws the part in front of it
+            val n = DRAW_SPLIT
+            for (j in 0 until n) for (i in 0 until n) {
+                val s0 = i.toDouble() / n; val s1 = (i + 1.0) / n; val t0 = j.toDouble() / n; val t1 = (j + 1.0) / n
+                val st = arrayOf(s0 to t0, s1 to t0, s1 to t1, s0 to t1)
                 var ok = true
                 for (k in 0 until 4) {
-                    val p = cam.project(t.corners[k])
+                    val p = cam.project(wall.point(st[k].first, st[k].second))
                     if (p == null) { ok = false; break }
                     dst[k * 2] = p[0]; dst[k * 2 + 1] = p[1]
+                    src[k * 2] = (st[k].first * tw).toFloat(); src[k * 2 + 1] = ((1 - st[k].second) * th).toFloat()
                 }
                 if (!ok) continue
                 path.reset(); path.moveTo(dst[0], dst[1]); path.lineTo(dst[2], dst[3]); path.lineTo(dst[4], dst[5]); path.lineTo(dst[6], dst[7]); path.close()
-                val sh = if (t.src >= 0) shaders.getOrNull(t.src) else null
-                val bm = if (t.src >= 0) tex.getOrNull(t.src) else null
-                if (sh != null && bm != null) {
-                    val k = bm.width.toFloat() / sources[t.src].w
-                    for (i in 0 until 8) src[i] = t.photoPts[i] * k
-                    if (m.setPolyToPoly(src, 0, dst, 0, 4)) {
-                        sh.setLocalMatrix(m)
-                        texPaint.shader = sh
-                        canvas.drawPath(path, texPaint)
-                        continue
-                    }
+                if (shader != null && m.setPolyToPoly(src, 0, dst, 0, 4)) {
+                    shader.setLocalMatrix(m)
+                    texPaint.shader = shader
+                    canvas.drawPath(path, texPaint)
+                } else {
+                    flat.color = wall.baseColor
+                    canvas.drawPath(path, flat)
                 }
-                flat.color = colors[wi]
-                canvas.drawPath(path, flat)
             }
         }
-        // the room's edges, so its shape reads even where the photos are plain
+        // the room's edges, so its shape reads even where the walls are plain
         val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density; color = Color.argb(90, 60, 50, 40) }
         for (wall in walls) {
             if (!wall.facing(cam.eye)) continue
@@ -270,15 +271,22 @@ class RoomScene(
     }
 
     companion object {
-        const val TILE_MM = 200.0
-        const val MAX_TILES = 30
+        const val MM_PER_TEXEL = 4.0
+        const val MAX_TEX = 1024.0
+        const val DRAW_SPLIT = 8
         const val NEAR_MM = 80.0
 
-        private fun len(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-        private fun shoelace(p: FloatArray): Double {
-            var s = 0.0
-            for (k in 0 until 4) { val j = (k + 1) % 4; s += p[k * 2].toDouble() * p[j * 2 + 1] - p[j * 2].toDouble() * p[k * 2 + 1] }
-            return s / 2
+        fun bilinear(px: IntArray, w: Int, x: Int, y: Int, fx: Float, fy: Float): Int {
+            val a = px[y * w + x]; val b = px[y * w + x + 1]; val c = px[(y + 1) * w + x]; val d = px[(y + 1) * w + x + 1]
+            fun ch(v: Int, sh: Int) = (v shr sh) and 0xFF
+            fun mix(sh: Int): Int {
+                val top = ch(a, sh) * (1 - fx) + ch(b, sh) * fx
+                val bot = ch(c, sh) * (1 - fx) + ch(d, sh) * fx
+                return (top * (1 - fy) + bot * fy).toInt().coerceIn(0, 255)
+            }
+            return (0xFF shl 24) or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
         }
+
+        private fun len(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     }
 }

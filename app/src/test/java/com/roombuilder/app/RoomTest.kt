@@ -44,28 +44,58 @@ class RoomTest {
         assertEquals(105.0, f.au, 8.0)
     }
 
-    @Test fun tilesMapBackToThePhoto() {
+    @Test fun wallsMapBackToThePhoto() {
         val s = sheet()
         val f = RoomSetup.frame(s)!!
         val room = RoomSettings(s.id, 1200.0, 2400.0, 2000.0, centerMm = 105.0)
         val (scene, sheets) = RoomSetup.scene(Project(photos = listOf(s)), plan, room)!!
         assertEquals(1, sheets.size)
-        assertTrue("coverage ${scene.coverage()}", scene.coverage() > 0.3f)
         var checked = 0
-        for (wall in scene.walls) for (t in wall.tiles) {
-            if (t.src < 0) continue
-            for (k in 0 until 4) {
-                val w = t.corners[k]
-                // world x is along the wall from the sheet's left edge, at -105 in the sample's own coordinates
-                val want = px(w[0] - 105.0, w[1], w[2])
-                val err = hypot((t.photoPts[k * 2] - want.x).toDouble(), (t.photoPts[k * 2 + 1] - want.y).toDouble())
-                assertTrue("${wall.name} tile corner off by $err px", err < 12)
-                checked++
-            }
+        for (wall in scene.walls) for (i in 0..4) for (j in 0..4) {
+            val w = wall.point(i / 4.0, j / 4.0)
+            val got = scene.photoPoint(0, w) ?: continue
+            // world x is along the wall from the sheet's left edge, at -105 in the sample's own coordinates
+            val want = px(w[0] - 105.0, w[1], w[2])
+            assertTrue("${wall.name} off by", hypot((got.x - want.x).toDouble(), (got.y - want.y).toDouble()) < 12)
+            checked++
         }
-        assertTrue(checked > 100)
-        // the back wall faces the camera that took the photo
+        assertTrue(checked > 60)
         assertTrue(scene.walls.first { it.name == "Back wall" }.facing(scene.toWorld(f.pose.eye)))
+    }
+
+    @Test fun texturesCoverEverySurface() {
+        // a striped floor photo: rows of colour along x, as floorboards seen from above
+        val s = sheet()
+        val room = RoomSettings(s.id, 1200.0, 2400.0, 2000.0, centerMm = 105.0)
+        val (scene, _) = RoomSetup.scene(Project(photos = listOf(s)), plan, room)!!
+        val w = 384; val h = 512; val k = w.toFloat() / s.w
+        val photo = IntArray(w * h) { i -> val x = i % w; if ((x / 6) % 2 == 0) 0xFF8B5A2B.toInt() else 0xFFA0703C.toInt() }
+        val tex = scene.buildTextures(listOf(com.roombuilder.app.render.SourcePixels(photo, w, h, k, null)))
+        assertEquals(scene.walls.size, tex.size)
+        val back = tex[0]
+        assertTrue("back wall photographed ${back.photographed}", back.photographed > 0.5f)
+        val floor = tex[1]
+        assertTrue("floor partly photographed ${floor.photographed}", floor.photographed in 0.02f..0.95f)
+        // the floor's unphotographed part is grown from the photo's colours, not left blank or grey
+        val bm = floor.bitmap
+        val front = bm.getPixel(bm.width / 2, 2) // texture row 0 is the far (front) edge of the floor
+        val r = (front shr 16) and 0xFF
+        assertTrue("front of floor should be board-coloured, was ${Integer.toHexString(front)}", r in 0x80..0xA8)
+    }
+
+    @Test fun growingCarriesTheTextureOn() {
+        val w = 160; val h = 160
+        // boards: stripes along x; only the top quarter is "photographed"
+        val px = IntArray(w * h) { i -> val y = i / w; if ((y / 8) % 2 == 0) 0xFF905A30.toInt() else 0xFFB07A48.toInt() }
+        val valid = BooleanArray(w * h) { it / w < 40 }
+        val out = com.roombuilder.app.engine.SurfaceSynth.fill(IntArray(w * h) { if (valid[it]) px[it] else 0 }, w, h, valid, 0xFF777777.toInt())
+        // lower down it should still be the two board colours, not grey or black
+        var boards = 0; var n = 0
+        for (y in 60 until h step 3) for (x in 0 until w step 3) {
+            val r = (out[y * w + x] shr 16) and 0xFF
+            if (r in 0x88..0xB8) boards++; n++
+        }
+        assertTrue("only $boards / $n board-coloured", boards > n * 0.9)
     }
 
     @Test fun defaultsFitTheBuildAndReachTheCamera() {

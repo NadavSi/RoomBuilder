@@ -40,8 +40,22 @@ import com.roombuilder.app.model.PhotoSheet
 import com.roombuilder.app.model.RoomSettings
 import com.roombuilder.app.model.Units
 import com.roombuilder.app.render.RoomSetup
+import com.roombuilder.app.render.SourcePixels
+import com.roombuilder.app.render.SurfaceTexture
+import com.roombuilder.app.engine.Inpaint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.roombuilder.app.render.RoomView
 import kotlin.math.roundToInt
+
+/** A photo's pixels for the room's textures, with the erased parts marked. Off the main thread. */
+private fun sourcePixels(bm: android.graphics.Bitmap, s: PhotoSheet): SourcePixels {
+    val w = bm.width; val h = bm.height
+    val px = IntArray(w * h); bm.getPixels(px, 0, w, 0, 0, w, h)
+    val k = w.toFloat() / s.w
+    return SourcePixels(px, w, h, k, if (s.erase.isEmpty()) null else Inpaint.mask(s.erase, w, h, k))
+}
 
 /** Photos the 3D room can be built from: a scale rectangle on a wall, so the camera can be worked out. */
 fun PhotoSheet.canRoom(): Boolean = RoomSetup.frame(this) != null
@@ -62,8 +76,20 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
     val built = remember(plan, edit, project.photos) { RoomSetup.scene(project, plan, edit) }
     if (built == null) { Text("This photo's scale rectangle can't place a camera; mark it again."); return }
     val (scene, sheets) = built
-    val textures = sheets.map { vm.cleanBitmap(it)?.asAndroidBitmap() }
-    val busy = sheets.any { vm.isCleaning(it.id) }
+    // one texture per surface, straightened out of the photos and grown to cover it; built in the
+    // background, and rebuilt (after a pause) when the room or the erasing changes
+    val photos = sheets.map { vm.bitmap(it) }
+    var textures by remember(main.id) { mutableStateOf<List<SurfaceTexture>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(scene, sheets.map { it.erase }) {
+        delay(250)
+        busy = true
+        textures = withContext(Dispatchers.Default) {
+            val pix = sheets.mapIndexed { i, s -> photos[i]?.asAndroidBitmap()?.let { sourcePixels(it, s) } }
+            scene.buildTextures(pix)
+        }
+        busy = false
+    }
 
     var view by remember(main.id) { mutableStateOf(RoomView()) }
     var adjusting by remember { mutableStateOf(false) }
@@ -83,7 +109,7 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
                     }
                 }
             }
-            if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("Filling in…", style = MaterialTheme.typography.labelSmall, color = Muted) }
+            if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("Building the room…", style = MaterialTheme.typography.labelSmall, color = Muted) }
             Spacer(Modifier.weight(1f))
             if (adjusting) FilledTonalButton(onClick = { adjusting = false }) { Text("Hide adjustments") }
             else OutlinedButton(onClick = { adjusting = true }) { Text("Adjust") }
@@ -104,7 +130,7 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
                     }.pointerInput(main.id) { detectTapGestures(onDoubleTap = { view = RoomView() }) }
                 ) {
                     drawIntoCanvas { c ->
-                        scene.draw(c.nativeCanvas, RectF(0f, 0f, size.width, size.height), view, textures, opacity, density)
+                        scene.draw(c.nativeCanvas, RectF(0f, 0f, size.width, size.height), view, textures ?: emptyList(), opacity, density)
                     }
                 }
                 if (adjusting) OverlayPanel(Modifier.align(Alignment.TopCenter)) {
@@ -143,8 +169,14 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Room covered by photos: ${(scene.coverage() * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall,
-                            color = Muted, modifier = Modifier.weight(1f))
+                        Text(
+                            textures?.let { t ->
+                                "Photographed: " + scene.walls.indices.filter { t[it].photographed > 0.005f }
+                                    .joinToString(", ") { "${scene.walls[it].name.lowercase()} ${(t[it].photographed * 100).roundToInt()}%" }
+                                    .ifEmpty { "none" }
+                            } ?: "",
+                            style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.weight(1f),
+                        )
                         TextButton(onClick = { save(defaults) }, enabled = edit != defaults,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Reset") }
                     }
@@ -155,10 +187,10 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
             }
         }
         Text(
-            "Walls and floor come from your photos; plain areas weren't in any photo. " +
-                (if (project.photos.any { RoomSetup.sameReference(main, it) }) "Tick more photos under Adjust to fill them in – only ones where the scale sheet hadn't moved. "
-                else "To fill more in, take more photos of the room with the same scale sheet still in place. ") +
-                "Brush out furniture with Erase objects so it doesn't smear across the floor and walls.",
+            "Each wall and the floor is straightened out of the photo that shows most of it; what the photo doesn't show is " +
+                "carried on from what it does. A photo tilted down a little shows more floor. Brush out furniture with " +
+                "Erase objects: it's left out and the surface grown over it." +
+                (if (project.photos.any { RoomSetup.sameReference(main, it) }) " Photos taken with the scale sheet in the same place can be ticked under Adjust." else ""),
             style = MaterialTheme.typography.bodySmall, color = Muted,
         )
     }

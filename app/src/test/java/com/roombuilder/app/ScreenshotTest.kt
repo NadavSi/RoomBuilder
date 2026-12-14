@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -99,9 +100,16 @@ class ScreenshotTest {
     }
     @Test fun model() { app(Screen.Editor, ProjectTab.MODEL); shot("08-3d") }
     @Test fun inPhoto() { vm.showInPhoto = true; app(Screen.Editor, ProjectTab.MODEL); shot("09-in-photo") }
+    private fun roomBuilt() {
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitUntil(60_000) { compose.onAllNodesWithText("Building the room…").fetchSemanticsNodes().isEmpty() }
+    }
     @Test fun room3d() {
+        // the sample alcove's own size: 1200 wide, its middle 105 mm right of the sheet's left edge
+        vm.setRoom(com.roombuilder.app.model.RoomSettings(vm.project.photos.first().id, 1200.0, 2400.0, 2400.0, 105.0))
         app(Screen.Editor, ProjectTab.MODEL)
         compose.onNodeWithText("3D room").performClick()
+        roomBuilt()
         shot("09c-3d-room")
         compose.onNodeWithText("Adjust").performClick()
         shot("09d-3d-room-adjust")
