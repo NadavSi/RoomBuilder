@@ -68,3 +68,18 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Every APK build is also copied to ../apks/RoomBuilder/ as roombuilder-<versionName>.apk
+val apkArchiveDir = rootProject.layout.projectDirectory.dir("../apks/RoomBuilder")
+afterEvaluate {
+    val versionName = android.defaultConfig.versionName
+    listOf("debug", "release").forEach { type ->
+        val cap = type.replaceFirstChar { it.uppercase() }
+        val archive = tasks.register<Copy>("archive${cap}Apk") {
+            from(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") }
+            into(apkArchiveDir)
+            rename { "roombuilder-$versionName.apk" }
+        }
+        tasks.named("assemble$cap") { finalizedBy(archive) }
+    }
+}
