@@ -13,6 +13,13 @@ import com.roombuilder.app.engine.SheetLayout
 import com.roombuilder.app.model.Project
 import com.roombuilder.app.model.Stock
 import com.roombuilder.app.model.mm
+import com.roombuilder.app.model.Units
+import com.roombuilder.app.model.len
+import com.roombuilder.app.render.Blueprint
+import com.roombuilder.app.render.Scene
+import com.roombuilder.app.render.View3D
+import com.roombuilder.app.render.placed
+import android.graphics.RectF
 import java.io.File
 
 object Exporter {
@@ -44,16 +51,16 @@ object Exporter {
         val plan = p.plan ?: run { append(p.name); return@buildString }
         appendLine(plan.title)
         appendLine(plan.summary)
-        appendLine("Overall: ${plan.widthMm.mm()} W × ${plan.heightMm.mm()} H × ${plan.depthMm.mm()} D mm")
+        appendLine("Overall: ${Units.dims(plan.widthMm, plan.heightMm, plan.depthMm)} (W × H × D)")
         appendLine()
         if (p.measurements.isNotEmpty()) {
             appendLine("ROOM MEASUREMENTS")
-            p.measurements.forEach { appendLine("• ${it.label}: ${it.mm.mm()} mm") }
+            p.measurements.forEach { appendLine("• ${it.label}: ${it.mm.len()}") }
             appendLine()
         }
-        appendLine("CUT LIST (length × width × thickness, mm)")
+        appendLine("CUT LIST (length × width × thickness, ${Units.unit.label})")
         plan.parts.forEachIndexed { i, pt ->
-            append("P${i + 1}  ${pt.qty}× ${pt.name}: ${pt.lengthMm.mm()} × ${pt.widthMm.mm()} × ${pt.thicknessMm.mm()} ${pt.material}")
+            append("P${i + 1}  ${pt.qty}× ${pt.name}: ${Units.num(pt.lengthMm)} × ${Units.num(pt.widthMm)} × ${Units.num(pt.thicknessMm)} ${pt.material}")
             if (pt.notes.isNotBlank()) append(" — ${pt.notes}")
             appendLine()
         }
@@ -132,16 +139,27 @@ object Exporter {
         w.text(plan?.title ?: p.name, w.h1)
         if (plan != null) {
             w.text(plan.summary)
-            w.text("Overall: ${plan.widthMm.mm()} W × ${plan.heightMm.mm()} H × ${plan.depthMm.mm()} D mm", w.bold)
+            w.text("Overall: ${Units.dims(plan.widthMm, plan.heightMm, plan.depthMm)} (W × H × D)", w.bold)
             if (p.idea.isNotBlank()) w.text("Idea: ${p.idea}")
             w.gap()
         }
         if (p.measurements.isNotEmpty()) {
             w.text("Room measurements", w.h2)
-            p.measurements.forEach { w.text("${it.label}: ${it.mm.mm()} mm", indent = 8f) }
+            p.measurements.forEach { w.text("${it.label}: ${it.mm.len()}", indent = 8f) }
             w.gap()
         }
         if (plan == null) { w.finish(); out.outputStream().use { doc.writeTo(it) }; doc.close(); return }
+
+        // drawings first: the blueprint, then the 3D view, on their own page
+        if (plan.placed().isNotEmpty()) {
+            w.newPage()
+            val c = w.canvas
+            val bpH = 470f
+            Blueprint.draw(c, plan, RectF(M, M, PAGE_W - M, M + bpH), Blueprint.PAPER, 0.85f)
+            val r3 = RectF(M, M + bpH + 16f, PAGE_W - M, PAGE_H - M)
+            Scene.draw(c, plan, View3D(), r3, stroke = 0.7f)
+            w.newPage()
+        }
 
         plan.warnings.takeIf { it.isNotEmpty() }?.let {
             w.text("Warnings", w.h2)
@@ -149,9 +167,9 @@ object Exporter {
             w.gap()
         }
 
-        w.text("Cut list (mm)", w.h2)
+        w.text("Cut list (${Units.unit.label})", w.h2)
         plan.parts.forEachIndexed { i, pt ->
-            w.text("P${i + 1}   ${pt.qty} × ${pt.name}   ${pt.lengthMm.mm()} × ${pt.widthMm.mm()} × ${pt.thicknessMm.mm()}   ${pt.material}" +
+            w.text("P${i + 1}   ${pt.qty} × ${pt.name}   ${Units.num(pt.lengthMm)} × ${Units.num(pt.widthMm)} × ${Units.num(pt.thicknessMm)}   ${pt.material}" +
                 if (pt.stock == Stock.TIMBER) " (timber)" else "", w.bold, 8f)
             if (pt.notes.isNotBlank()) w.text(pt.notes, indent = 24f)
         }
@@ -177,7 +195,7 @@ object Exporter {
             val boxH = 300f
             w.ensure(boxH + 40f)
             w.gap(12f)
-            w.text("Sheet ${i + 1}: ${sh.thicknessMm.mm()} mm ${sh.material}  (${sh.sheetLengthMm.mm()} × ${sh.sheetWidthMm.mm()}, " +
+            w.text("Sheet ${i + 1}: ${sh.thicknessMm.mm()} mm ${sh.material}  (${Units.dims(sh.sheetLengthMm, sh.sheetWidthMm)}, " +
                 "${(sh.efficiency * 100).toInt()}% used)", w.h2)
             drawSheet(w.canvas, sh, M, w.y + 6f, PAGE_W - 2 * M, boxH - 20f)
             w.y += boxH
@@ -187,9 +205,9 @@ object Exporter {
             w.gap(12f)
             w.text("Timber cutting plan", w.h2)
             bars.forEachIndexed { i, b ->
-                w.text("Length ${i + 1} (${b.material}, ${b.stockLengthMm.mm()} mm): " +
-                    b.cuts.joinToString(" | ") { "P${it.partIndex + 1} ${it.lengthMm.mm()}" } +
-                    "  → offcut ${b.offcutMm.coerceAtLeast(0.0).mm()} mm", indent = 8f)
+                w.text("Length ${i + 1} (${b.material}, ${b.stockLengthMm.len()}): " +
+                    b.cuts.joinToString(" | ") { "P${it.partIndex + 1} ${it.lengthMm.len()}" } +
+                    "  → offcut ${b.offcutMm.coerceAtLeast(0.0).len()}", indent = 8f)
             }
         }
 
@@ -213,7 +231,7 @@ object Exporter {
             val r = l + pl.length.toFloat() * scale; val b = t + pl.width.toFloat() * scale
             c.drawRect(l, t, r, b, fill)
             c.drawRect(l, t, r, b, outline)
-            val txt = "P${pl.partIndex + 1} ${pl.length.mm()}×${pl.width.mm()}"
+            val txt = "P${pl.partIndex + 1} ${Units.num(pl.length)}×${Units.num(pl.width)}"
             if (label.measureText(txt) < r - l - 4 && b - t > 10) c.drawText(txt, l + 3, t + 10, label)
             else if (r - l > 14 && b - t > 10) c.drawText("P${pl.partIndex + 1}", l + 2, t + 10, label)
         }

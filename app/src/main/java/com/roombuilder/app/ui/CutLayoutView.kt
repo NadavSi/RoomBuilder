@@ -1,5 +1,7 @@
 package com.roombuilder.app.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import com.roombuilder.app.engine.SheetLayout
 import com.roombuilder.app.engine.TimberBar
 import com.roombuilder.app.model.mm
+import com.roombuilder.app.model.Units
 
 private val Wood = Color(0xFFF2DEBA)
 private val WoodEdge = Color(0xFF8A6A3B)
@@ -28,7 +31,7 @@ fun SheetDiagram(index: Int, sheet: SheetLayout) {
     val measurer = rememberTextMeasurer()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(
-            "Sheet $index · ${sheet.thicknessMm.mm()} mm ${sheet.material} · ${(sheet.efficiency * 100).toInt()}% used",
+            "Sheet $index · ${sheet.thicknessMm.mm()} mm ${sheet.material} · ${(sheet.efficiency * 100).toInt()}% used · sizes in ${Units.unit.label}",
             style = MaterialTheme.typography.titleSmall,
         )
         Spacer(Modifier.height(4.dp))
@@ -42,7 +45,7 @@ fun SheetDiagram(index: Int, sheet: SheetLayout) {
                 val sz = Size(pl.length.toFloat() * scale, pl.width.toFloat() * scale)
                 drawRect(Wood, tl, sz)
                 drawRect(WoodEdge, tl, sz, style = Stroke(1.5f))
-                val full = "P${pl.partIndex + 1}  ${pl.length.mm()}×${pl.width.mm()}"
+                val full = "P${pl.partIndex + 1}  ${Units.num(pl.length)}×${Units.num(pl.width)}"
                 val style = TextStyle(fontSize = 9.sp, color = Color.Black)
                 val m = measurer.measure(full, style)
                 val text = when {
@@ -60,7 +63,7 @@ fun SheetDiagram(index: Int, sheet: SheetLayout) {
 fun TimberDiagram(index: Int, bar: TimberBar) {
     val measurer = rememberTextMeasurer()
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text("Length $index · ${bar.material} · ${bar.stockLengthMm.mm()} mm · offcut ${bar.offcutMm.coerceAtLeast(0.0).mm()} mm",
+        Text("Length $index · ${bar.material} · ${Units.fmt(bar.stockLengthMm)} · offcut ${Units.fmt(bar.offcutMm.coerceAtLeast(0.0))}",
             style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(4.dp))
         Canvas(Modifier.fillMaxWidth().height(28.dp)) {
@@ -71,7 +74,7 @@ fun TimberDiagram(index: Int, bar: TimberBar) {
                 val w = c.lengthMm.toFloat() * scale
                 drawRect(Wood, Offset(x, 0f), Size(w, size.height))
                 drawRect(WoodEdge, Offset(x, 0f), Size(w, size.height), style = Stroke(1.5f))
-                val t = "P${c.partIndex + 1} ${c.lengthMm.mm()}"
+                val t = "P${c.partIndex + 1} ${Units.num(c.lengthMm)}"
                 val style = TextStyle(fontSize = 9.sp)
                 if (measurer.measure(t, style).size.width < w - 4) drawText(measurer, t, Offset(x + 3f, 6f), style)
                 x += w

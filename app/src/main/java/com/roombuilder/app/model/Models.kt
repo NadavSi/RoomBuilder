@@ -4,16 +4,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** All lengths are millimetres. */
+/** All lengths are millimetres internally; [Units] only changes what the user sees and types. */
 
 data class Measurement(
     val id: String = UUID.randomUUID().toString(),
     val label: String,
     val mm: Double,
     val fromAr: Boolean = false,
+    /** "tape", "ar" or "photo". */
+    val source: String = if (fromAr) "ar" else "tape",
+    /** The photo this came from, so re-measuring that photo replaces it. */
+    val photoId: String? = null,
+    /** How it was worked out, e.g. "perspective-corrected from A4 sheet". */
+    val note: String = "",
 )
 
 enum class Stock { SHEET, TIMBER }
+
+/**
+ * Where one piece sits in the finished build, as an axis-aligned box.
+ * x = left→right, y = floor→up, z = back (wall) → front. Min corner + size, mm.
+ */
+data class Box3(val x: Double, val y: Double, val z: Double, val w: Double, val h: Double, val d: Double)
 
 data class Part(
     val name: String,
@@ -26,6 +38,8 @@ data class Part(
     /** If true the part may not be rotated on the sheet (keeps grain running along the length). */
     val grainLocked: Boolean = false,
     val notes: String = "",
+    /** One box per piece (up to qty) for the 3D view and blueprint. Empty = not placed. */
+    val boxes: List<Box3> = emptyList(),
 )
 
 data class HardwareItem(val name: String, val qty: Int, val spec: String = "")
@@ -58,6 +72,65 @@ data class MaterialSettings(
     val fitClearanceMm: Double = 10.0,
 )
 
+// ---------------- Photos ----------------
+
+/** A point in the saved photo's pixels. */
+data class P2(val x: Float, val y: Float)
+
+data class PhotoLine(
+    val id: String = UUID.randomUUID().toString(),
+    val a: P2,
+    val b: P2,
+    val label: String = "",
+    /** A size the user measured with a tape; beats anything worked out from the photo. */
+    val typedMm: Double? = null,
+)
+
+enum class RefKind { LINE, RECT }
+
+/**
+ * The known size that gives the photo its scale. LINE: 2 points and [widthMm].
+ * RECT: 4 corners (top-left, top-right, bottom-right, bottom-left) and its real width × height,
+ * which also corrects perspective for anything on the same flat surface.
+ */
+data class PhotoRef(
+    val kind: RefKind,
+    val pts: List<P2>,
+    val widthMm: Double,
+    val heightMm: Double = 0.0,
+    val name: String = "Reference",
+    /** What the rectangle lies on: the build stands against that wall, or on that floor. */
+    val surface: Surface = Surface.WALL,
+)
+
+enum class Surface { WALL, FLOOR }
+
+data class PhotoSheet(
+    val id: String = UUID.randomUUID().toString(),
+    /** File name in the app's private photos folder. */
+    val file: String,
+    val w: Int,
+    val h: Int,
+    val lines: List<PhotoLine> = emptyList(),
+    val ref: PhotoRef? = null,
+    /** Where the bottom-centre of the build goes in the "in your photo" view, photo pixels. */
+    val anchor: P2? = null,
+    /** The camera's focal length as a 35 mm equivalent, from the photo's EXIF; null if it had none. */
+    val focal35: Double? = null,
+    /** How far the build is turned about its own centre in the "in your photo" view, degrees. */
+    val turnDeg: Float = 0f,
+    /** Tipped about its left-right axis, degrees: positive brings the top toward the camera. */
+    val tiltDeg: Float = 0f,
+    /** Leaning sideways about its front-back axis, degrees: positive leans the top to the right. */
+    val leanDeg: Float = 0f,
+    /** How far the build stands off the reference's surface in the photo view, mm (out from the wall, up off the floor). */
+    val offsetMm: Float = 0f,
+    /** The reference was found by the app, not marked by the user, and nobody has checked it yet. */
+    val refFound: Boolean = false,
+    /** The user's rough freehand drawing of the build they want, strokes in photo pixels. */
+    val sketch: List<List<P2>> = emptyList(),
+)
+
 data class Project(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "New project",
@@ -69,6 +142,9 @@ data class Project(
     val buildHeightMm: Double? = null,
     val buildDepthMm: Double? = null,
     val plan: BuildPlan? = null,
+    val photos: List<PhotoSheet> = emptyList(),
+    /** Changes asked of the current plan, oldest first; cleared when the plan is made afresh. */
+    val changes: List<String> = emptyList(),
 )
 
 // ---------------- JSON ----------------
@@ -82,7 +158,9 @@ object Json {
         p.buildWidthMm?.let { put("buildWidthMm", it) }
         p.buildHeightMm?.let { put("buildHeightMm", it) }
         p.buildDepthMm?.let { put("buildDepthMm", it) }
+        if (p.changes.isNotEmpty()) put("changes", JSONArray(p.changes))
         p.plan?.let { put("plan", plan(it)) }
+        put("photos", JSONArray().apply { p.photos.forEach { put(photo(it)) } })
     }
 
     fun project(o: JSONObject): Project = Project(
@@ -95,19 +173,28 @@ object Json {
         buildWidthMm = o.optDoubleOrNull("buildWidthMm"),
         buildHeightMm = o.optDoubleOrNull("buildHeightMm"),
         buildDepthMm = o.optDoubleOrNull("buildDepthMm"),
+        changes = o.optJSONArray("changes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         plan = o.optJSONObject("plan")?.let { plan(it) },
+        photos = o.optJSONArray("photos").objects().mapNotNull { runCatching { photo(it) }.getOrNull() },
     )
 
     fun measurement(m: Measurement) = JSONObject().apply {
         put("id", m.id); put("label", m.label); put("mm", m.mm); put("fromAr", m.fromAr)
+        put("source", m.source); m.photoId?.let { put("photoId", it) }; put("note", m.note)
     }
 
-    fun measurement(o: JSONObject) = Measurement(
-        id = o.optString("id", UUID.randomUUID().toString()),
-        label = o.optString("label"),
-        mm = o.optDouble("mm", 0.0),
-        fromAr = o.optBoolean("fromAr"),
-    )
+    fun measurement(o: JSONObject): Measurement {
+        val fromAr = o.optBoolean("fromAr")
+        return Measurement(
+            id = o.optString("id", UUID.randomUUID().toString()),
+            label = o.optString("label"),
+            mm = o.optDouble("mm", 0.0),
+            fromAr = fromAr,
+            source = o.optString("source", if (fromAr) "ar" else "tape"),
+            photoId = o.optString("photoId").ifEmpty { null },
+            note = o.optString("note"),
+        )
+    }
 
     fun plan(p: BuildPlan) = JSONObject().apply {
         put("title", p.title); put("summary", p.summary)
@@ -141,6 +228,9 @@ object Json {
         put("lengthMm", p.lengthMm); put("widthMm", p.widthMm); put("thicknessMm", p.thicknessMm)
         put("material", p.material); put("stock", p.stock.name)
         put("grainLocked", p.grainLocked); put("notes", p.notes)
+        put("boxes", JSONArray().apply {
+            p.boxes.forEach { b -> put(JSONArray(listOf(b.x, b.y, b.z, b.w, b.h, b.d))) }
+        })
     }
 
     fun part(o: JSONObject) = Part(
@@ -153,6 +243,81 @@ object Json {
         stock = runCatching { Stock.valueOf(o.optString("stock", "SHEET")) }.getOrDefault(Stock.SHEET),
         grainLocked = o.optBoolean("grainLocked"),
         notes = o.optString("notes"),
+        boxes = o.optJSONArray("boxes").let { a ->
+            if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+                val b = a.optJSONArray(i) ?: return@mapNotNull null
+                if (b.length() < 6) null
+                else Box3(b.optDouble(0), b.optDouble(1), b.optDouble(2), b.optDouble(3), b.optDouble(4), b.optDouble(5))
+            }
+        },
+    )
+
+    private fun pt(p: P2) = JSONArray(listOf(p.x.toDouble(), p.y.toDouble()))
+    private fun pt(a: JSONArray) = P2(a.optDouble(0).toFloat(), a.optDouble(1).toFloat())
+
+    fun photo(s: PhotoSheet) = JSONObject().apply {
+        put("id", s.id); put("file", s.file); put("w", s.w); put("h", s.h)
+        put("lines", JSONArray().apply {
+            s.lines.forEach { l ->
+                put(JSONObject().apply {
+                    put("id", l.id); put("a", pt(l.a)); put("b", pt(l.b)); put("label", l.label)
+                    l.typedMm?.let { put("typedMm", it) }
+                })
+            }
+        })
+        s.ref?.let { r ->
+            put("ref", JSONObject().apply {
+                put("kind", r.kind.name); put("pts", JSONArray().apply { r.pts.forEach { put(pt(it)) } })
+                put("widthMm", r.widthMm); put("heightMm", r.heightMm); put("name", r.name); put("surface", r.surface.name)
+            })
+        }
+        s.anchor?.let { put("anchor", pt(it)) }
+        s.focal35?.let { put("focal35", it) }
+        if (s.turnDeg != 0f) put("turnDeg", s.turnDeg.toDouble())
+        if (s.tiltDeg != 0f) put("tiltDeg", s.tiltDeg.toDouble())
+        if (s.leanDeg != 0f) put("leanDeg", s.leanDeg.toDouble())
+        if (s.offsetMm != 0f) put("offsetMm", s.offsetMm.toDouble())
+        if (s.refFound) put("refFound", true)
+        // each stroke as a flat x0, y0, x1, y1… list, to keep project files small
+        if (s.sketch.isNotEmpty()) put("sketch", JSONArray().apply {
+            s.sketch.forEach { st -> put(JSONArray().apply { st.forEach { put(Math.round(it.x * 10) / 10.0); put(Math.round(it.y * 10) / 10.0) } }) }
+        })
+    }
+
+    fun photo(o: JSONObject) = PhotoSheet(
+        id = o.getString("id"),
+        file = o.getString("file"),
+        w = o.getInt("w"),
+        h = o.getInt("h"),
+        lines = o.optJSONArray("lines").objects().map { l ->
+            PhotoLine(
+                id = l.optString("id", UUID.randomUUID().toString()),
+                a = pt(l.getJSONArray("a")), b = pt(l.getJSONArray("b")),
+                label = l.optString("label"), typedMm = l.optDoubleOrNull("typedMm"),
+            )
+        },
+        ref = o.optJSONObject("ref")?.let { r ->
+            PhotoRef(
+                kind = runCatching { RefKind.valueOf(r.optString("kind")) }.getOrDefault(RefKind.LINE),
+                pts = r.optJSONArray("pts").let { a -> if (a == null) emptyList() else (0 until a.length()).map { pt(a.getJSONArray(it)) } },
+                widthMm = r.optDouble("widthMm", 0.0),
+                heightMm = r.optDouble("heightMm", 0.0),
+                name = r.optString("name", "Reference"),
+                surface = runCatching { Surface.valueOf(r.optString("surface")) }.getOrDefault(Surface.WALL),
+            )
+        }?.takeIf { (it.kind == RefKind.LINE && it.pts.size == 2) || (it.kind == RefKind.RECT && it.pts.size == 4) },
+        anchor = o.optJSONArray("anchor")?.let { pt(it) },
+        focal35 = o.optDoubleOrNull("focal35"),
+        turnDeg = o.optDouble("turnDeg", 0.0).toFloat(),
+        tiltDeg = o.optDouble("tiltDeg", 0.0).toFloat(),
+        leanDeg = o.optDouble("leanDeg", 0.0).toFloat(),
+        offsetMm = o.optDouble("offsetMm", 0.0).toFloat(),
+        refFound = o.optBoolean("refFound", false),
+        sketch = o.optJSONArray("sketch").let { a ->
+            if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+                a.optJSONArray(i)?.let { st -> (0 until st.length() / 2).map { P2(st.getDouble(2 * it).toFloat(), st.getDouble(2 * it + 1).toFloat()) } }
+            }.filter { it.size >= 2 }
+        },
     )
 }
 
@@ -165,8 +330,12 @@ fun JSONArray?.strings(): List<String> =
 fun JSONObject.optDoubleOrNull(key: String): Double? =
     if (has(key) && !isNull(key)) optDouble(key).takeIf { !it.isNaN() } else null
 
-/** 1234.0 -> "1234", 12.5 -> "12.5" */
+/** 1234.0 -> "1234", 12.5 -> "12.5" — raw millimetres, for material specs and prompts. */
 fun Double.mm(): String =
     if (this % 1.0 == 0.0) this.toLong().toString() else String.format(java.util.Locale.US, "%.1f", this)
 
+/** A length in the user's chosen unit, with the unit: "180 cm". */
+fun Double.len(): String = Units.fmt(this)
+
+/** Kept for the AR screen's live readout. */
 fun Double.cm(): String = String.format(java.util.Locale.US, "%.1f cm", this / 10.0)

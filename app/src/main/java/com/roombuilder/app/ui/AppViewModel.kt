@@ -1,32 +1,52 @@
 package com.roombuilder.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.roombuilder.app.data.PhotoStore
 import com.roombuilder.app.data.ProjectStore
 import com.roombuilder.app.data.SettingsStore
 import com.roombuilder.app.engine.BuildRequest
 import com.roombuilder.app.engine.CutOptimizer
 import com.roombuilder.app.engine.CutPlan
+import com.roombuilder.app.engine.PhotoInput
+import com.roombuilder.app.engine.PhotoMath
 import com.roombuilder.app.engine.PlanResult
 import com.roombuilder.app.engine.PlanRouter
+import com.roombuilder.app.model.BuildPlan
+import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
 import com.roombuilder.app.model.Measurement
+import com.roombuilder.app.model.P2
+import com.roombuilder.app.model.PhotoSheet
 import com.roombuilder.app.model.Project
+import com.roombuilder.app.model.RefKind
+import com.roombuilder.app.model.Units
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed class Screen {
     data object Home : Screen()
     data object Editor : Screen()
     data object Ar : Screen()
+    data class Photo(val id: String) : Screen()
     data object Settings : Screen()
+    data object Ideas : Screen()
 }
+
+/** The project screen's tabs. */
+enum class ProjectTab(val label: String) { SPACE("Space"), DESIGN("Design"), MODEL("3D"), BLUEPRINT("Blueprint"), BUILD("Build") }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ProjectStore(app)
+    val photos = PhotoStore(app)
     val settings = SettingsStore(app)
 
     var screen by mutableStateOf<Screen>(Screen.Home)
@@ -38,6 +58,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf(false)
         private set
+    /** What the long-running job is doing, e.g. "Claude is designing… 14 KB". */
+    var progress by mutableStateOf<String?>(null)
+        private set
     var error by mutableStateOf<String?>(null)
     var needsTemplateChoice by mutableStateOf(false)
     var materials by mutableStateOf(settings.materials)
@@ -45,18 +68,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var dirty by mutableStateOf(false)
         private set
 
+    private val bitmaps = mutableMapOf<String, ImageBitmap>()
+
+    var tab by mutableStateOf(ProjectTab.SPACE)
+    var ideas by mutableStateOf(settings.ideas)
+        private set
+
+    fun addIdea(text: String) {
+        val t = text.trim()
+        if (t.isEmpty() || ideas.any { it.equals(t, ignoreCase = true) }) return
+        ideas = listOf(t) + ideas; settings.ideas = ideas
+    }
+    fun removeIdea(text: String) { ideas = ideas - text; settings.ideas = ideas }
+
+    fun projectFromIdea(text: String) {
+        newProject()
+        project = project.copy(idea = text)
+        dirty = true
+    }
+
+    init { Units.unit = settings.unit }
+
     fun newProject() {
         project = Project(name = "Project ${projects.size + 1}")
-        cutPlan = null; dirty = false
+        cutPlan = null; dirty = false; error = null
+        tab = ProjectTab.SPACE
         screen = Screen.Editor
     }
 
     fun open(p: Project) {
         project = p
         cutPlan = p.plan?.let { CutOptimizer.optimize(it.parts, materials) }
-        dirty = false
+        dirty = false; error = null
+        tab = if (p.plan != null) ProjectTab.MODEL else ProjectTab.SPACE
         screen = Screen.Editor
     }
+
+    /** Projects save themselves: on leaving, switching tabs, and when the app goes to the background. */
+    fun saveIfDirty() { if (dirty) save() }
 
     fun update(transform: (Project) -> Project) {
         project = transform(project).copy(updatedAt = System.currentTimeMillis())
@@ -79,7 +128,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update {
             it.copy(
                 buildWidthMm = it.buildWidthMm ?: find("Alcove width", "Wall width")?.minus(c),
-                buildHeightMm = it.buildHeightMm ?: find("Ceiling height")?.minus(c),
+                buildHeightMm = it.buildHeightMm ?: find("Ceiling height", "Alcove height", "Wall height")?.minus(c),
                 buildDepthMm = it.buildDepthMm ?: find("Alcove depth"),
             )
         }
@@ -91,34 +140,176 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dirty = false
     }
 
+    /** Which part of the Build tab is showing: 0 materials, 1 cuts, 2 steps. */
+    var buildSection by mutableStateOf(0)
+    /** Whether the 3D tab opens on the photo view (it remembers the choice per project after that). */
+    var showInPhoto by mutableStateOf(false)
+
+    fun rename(p: Project, name: String) {
+        val n = name.trim().ifEmpty { return }
+        if (project.id == p.id) { project = project.copy(name = n); save() }
+        else { store.save(p.copy(name = n)); projects = store.list() }
+    }
+
+    fun deleteCurrent() {
+        val p = project
+        dirty = false
+        delete(p)
+        screen = Screen.Home
+    }
+
     fun delete(p: Project) {
+        p.photos.forEach { photos.delete(it) }
         store.delete(p.id)
         projects = store.list()
     }
 
-    fun saveSettings(apiKey: String, model: String, m: MaterialSettings) {
+    fun saveSettings(apiKey: String, model: String, m: MaterialSettings, unit: LengthUnit) {
         settings.apiKey = apiKey
         settings.model = model
         settings.materials = m
+        settings.unit = unit
+        Units.unit = unit
         materials = m
         project.plan?.let { cutPlan = CutOptimizer.optimize(it.parts, m) }
     }
 
-    fun generate(forceClaude: Boolean = false, templateId: String? = null) {
-        val p = project
-        val req = BuildRequest(p.idea, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.measurements, materials)
-        busy = true; error = null; needsTemplateChoice = false
+    // ---------------- photos ----------------
+
+    fun captureUri(): Uri = photos.captureUri()
+
+    /** Copies a picture (from the camera or the gallery) into the project and opens it for measuring. */
+    fun importPhoto(uri: Uri) {
+        busy = true; error = null; progress = "Loading the photo…"
         viewModelScope.launch {
-            when (val r = PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId)) {
+            try {
+                val sheet = withContext(Dispatchers.IO) { photos.import(uri) }
+                update { it.copy(photos = it.photos + sheet) }
+                save()
+                screen = Screen.Photo(sheet.id)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't load that photo."
+            } finally {
+                busy = false; progress = null
+            }
+        }
+    }
+
+    fun bitmap(s: PhotoSheet): ImageBitmap? =
+        bitmaps[s.id] ?: photos.load(s)?.asImageBitmap()?.also { bitmaps[s.id] = it }
+
+    /** Stores the edited photo and replaces the measurements taken from it. */
+    fun savePhoto(s: PhotoSheet) {
+        val fromPhoto = buildList {
+            s.ref?.takeIf { it.kind == RefKind.RECT && !it.name.startsWith("A4") }?.let { r ->
+                add(Measurement(label = "${r.name} width", mm = r.widthMm, source = "tape", photoId = s.id, note = "reference size"))
+                add(Measurement(label = "${r.name} height", mm = r.heightMm, source = "tape", photoId = s.id, note = "reference size"))
+            }
+            s.lines.forEachIndexed { i, l ->
+                val m = PhotoMath.measure(s, l)
+                val mm = m.mm ?: return@forEachIndexed
+                add(Measurement(
+                    label = l.label.ifBlank { "Photo line L${i + 1}" }, mm = Math.round(mm).toDouble(),
+                    source = if (l.typedMm != null) "tape" else "photo", photoId = s.id,
+                    note = if (l.typedMm != null) "typed" else "${m.how.text} from ${s.ref?.name ?: "reference"}",
+                ))
+            }
+        }
+        update { p ->
+            p.copy(
+                photos = p.photos.map { if (it.id == s.id) s else it },
+                measurements = p.measurements.filter { it.photoId != s.id } + fromPhoto,
+            )
+        }
+        autofillDims()
+        save()
+        screen = Screen.Editor
+    }
+
+    /** Everything about where the build stands in a photo, saved together. */
+    fun setPlacement(id: String, anchor: P2, turn: Float, tilt: Float, lean: Float, offset: Float) {
+        update { p -> p.copy(photos = p.photos.map {
+            if (it.id == id) it.copy(anchor = anchor, turnDeg = turn, tiltDeg = tilt, leanDeg = lean, offsetMm = offset) else it
+        }) }
+    }
+
+    fun setRotation(id: String, turn: Float, tilt: Float, lean: Float) {
+        update { p -> p.copy(photos = p.photos.map { if (it.id == id) it.copy(turnDeg = turn, tiltDeg = tilt, leanDeg = lean) else it }) }
+    }
+
+    fun setTurn(id: String, deg: Float) {
+        update { p -> p.copy(photos = p.photos.map { if (it.id == id) it.copy(turnDeg = deg) else it }) }
+    }
+
+    fun setAnchor(id: String, anchor: P2) {
+        update { p -> p.copy(photos = p.photos.map { if (it.id == id) it.copy(anchor = anchor) else it }) }
+    }
+
+    fun deletePhoto(id: String) {
+        project.photos.firstOrNull { it.id == id }?.let { photos.delete(it) }
+        bitmaps.remove(id)
+        update { p -> p.copy(photos = p.photos.filter { it.id != id }, measurements = p.measurements.filter { it.photoId != id }) }
+        save()
+        screen = Screen.Editor
+    }
+
+    // ---------------- planning ----------------
+
+    /** How the last plan was made, when worth saying (Athena was down, so the API key was used). */
+    var planNote by mutableStateOf<String?>(null)
+
+    /** Whether Claude can be used at all: paired with Athena, or an API key. */
+    val claudeReady get() = (settings.athenaUrl.isNotBlank() && settings.athenaToken.isNotBlank()) || settings.apiKey.isNotBlank()
+
+    /** Says so when the plan came out a different size from the one asked for in the Design tab. */
+    private fun sizeCheck(p: com.roombuilder.app.model.Project, plan: BuildPlan): String? {
+        val off = listOfNotNull(
+            p.buildWidthMm?.let { Triple("width", it, plan.widthMm) },
+            p.buildHeightMm?.let { Triple("height", it, plan.heightMm) },
+            p.buildDepthMm?.let { Triple("depth", it, plan.depthMm) },
+        ).filter { (_, want, got) -> kotlin.math.abs(want - got) > maxOf(20.0, want * 0.03) }
+        if (off.isEmpty()) return null
+        return "You asked for " + off.joinToString(", ") { (n, want, got) -> "$n ${Units.fmt(want)} but the plan's is ${Units.fmt(got)}" } +
+            ". Use Change the plan to put it right."
+    }
+
+    /** Asks Claude to change the current plan as the user describes. */
+    fun refine(change: String) {
+        val prev = project.plan ?: return
+        if (change.isBlank()) return
+        generate(forceClaude = true, previous = prev, change = change.trim())
+    }
+
+    fun generate(forceClaude: Boolean = false, templateId: String? = null, previous: BuildPlan? = null, change: String = "") {
+        val p = project
+        busy = true; error = null; needsTemplateChoice = false; planNote = null
+        viewModelScope.launch {
+            // every photo goes: unmarked ones still show the space; marked-up ones first if there are very many
+            val inputs = withContext(Dispatchers.IO) {
+                val marked = p.photos.filter { it.ref != null || it.lines.isNotEmpty() || it.sketch.isNotEmpty() }
+                (marked + (p.photos - marked.toSet())).take(PhotoStore.MAX_SENT).mapIndexedNotNull { i, s ->
+                    photos.annotatedJpeg(s)?.let { PhotoInput(it, photos.describe(i, s)) }
+                }
+            }
+            val req = BuildRequest(p.idea, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.measurements, materials, inputs, previous, change)
+            progress = if (forceClaude || templateId == null) "Working on it…" else null
+            val r = PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId,
+                athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken) { msg ->
+                viewModelScope.launch(Dispatchers.Main) { progress = msg }
+            }
+            when (r) {
                 is PlanResult.Ok -> {
+                    planNote = listOfNotNull(r.note, sizeCheck(p, r.plan)).joinToString(" ").ifEmpty { null }
+                    update { it.copy(changes = if (change.isNotBlank()) it.changes + change else emptyList()) }
                     update { it.copy(plan = r.plan, name = if (it.name.startsWith("Project ")) r.plan.title else it.name) }
                     cutPlan = CutOptimizer.optimize(r.plan.parts, materials)
                     save()
+                    tab = ProjectTab.MODEL
                 }
                 PlanResult.NeedsChoice -> needsTemplateChoice = true
                 is PlanResult.Error -> error = r.message
             }
-            busy = false
+            busy = false; progress = null
         }
     }
 }

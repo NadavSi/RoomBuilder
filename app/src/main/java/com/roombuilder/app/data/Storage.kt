@@ -2,6 +2,7 @@ package com.roombuilder.app.data
 
 import android.content.Context
 import com.roombuilder.app.model.Json
+import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
 import com.roombuilder.app.model.Project
 import org.json.JSONObject
@@ -33,9 +34,34 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("apiKey", "") ?: ""
         set(v) = prefs.edit().putString("apiKey", v.trim()).apply()
 
+    /** Athena's address, e.g. https://example.com/athena: plans then run on the user's Claude subscription. */
+    var athenaUrl: String
+        get() = prefs.getString("athenaUrl", "") ?: ""
+        set(v) = prefs.edit().putString("athenaUrl", v.trim()).apply()
+
+    /** This phone's token from pairing with Athena; empty when not paired. */
+    var athenaToken: String
+        get() = prefs.getString("athenaToken", "") ?: ""
+        set(v) = prefs.edit().putString("athenaToken", v).apply()
+
+    var athenaName: String
+        get() = prefs.getString("athenaName", "") ?: ""
+        set(v) = prefs.edit().putString("athenaName", v).apply()
+
     var model: String
         get() = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(v) = prefs.edit().putString("model", v.trim().ifEmpty { DEFAULT_MODEL }).apply()
+
+    /** The ideas list: suggestions offered when describing a build. Starts with a few examples. */
+    var ideas: List<String>
+        get() = prefs.getString("ideas", null)?.let { j ->
+            runCatching { org.json.JSONArray(j).let { a -> List(a.length()) { a.getString(it) } } }.getOrNull()
+        } ?: DEFAULT_IDEAS
+        set(v) = prefs.edit().putString("ideas", org.json.JSONArray(v).toString()).apply()
+
+    var unit: LengthUnit
+        get() = runCatching { LengthUnit.valueOf(prefs.getString("unit", "MM") ?: "MM") }.getOrDefault(LengthUnit.MM)
+        set(v) = prefs.edit().putString("unit", v.name).apply()
 
     var materials: MaterialSettings
         get() {
@@ -73,3 +99,12 @@ class SettingsStore(context: Context) {
         const val DEFAULT_MODEL = "claude-sonnet-5-5"
     }
 }
+
+val DEFAULT_IDEAS = listOf(
+    "Floor-to-ceiling bookcase for an alcove",
+    "Wardrobe with 2 doors, a hanging rail and a hat shelf",
+    "Kitchen base cabinet with doors and one shelf",
+    "Desk with a shelf above, wall to wall",
+    "Garage workbench with a lower shelf",
+    "Floating wall shelves",
+)

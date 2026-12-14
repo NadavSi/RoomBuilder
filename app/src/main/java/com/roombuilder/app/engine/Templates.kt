@@ -7,6 +7,9 @@ import com.roombuilder.app.model.Measurement
 import com.roombuilder.app.model.Part
 import com.roombuilder.app.model.Stock
 import com.roombuilder.app.model.mm
+import com.roombuilder.app.model.len
+import com.roombuilder.app.model.Units
+import com.roombuilder.app.model.Box3
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -19,6 +22,10 @@ data class BuildRequest(
     val depthMm: Double?,
     val measurements: List<Measurement>,
     val settings: MaterialSettings,
+    val photos: List<PhotoInput> = emptyList(),
+    /** Asking for a change to a plan already made: that plan, and what the user wants different. */
+    val previous: BuildPlan? = null,
+    val change: String = "",
 )
 
 /** Things we can pull out of a free-text idea, e.g. "bookcase with 5 shelves and no back". */
@@ -64,7 +71,7 @@ abstract class Template(
         val h = req.heightMm ?: defaultH
         var d = req.depthMm ?: defaultD
         if (d > maxD) {
-            warnings += "Depth ${d.mm()} mm is deeper than usual for a $displayName; using ${defaultD.mm()} mm. " +
+            warnings += "Depth ${d.len()} is deeper than usual for a $displayName; using ${defaultD.len()}. " +
                 "Change the depth field if you really want it deeper."
             d = defaultD
         }
@@ -76,26 +83,39 @@ private fun r(v: Double) = floor(v)
 
 private fun sheet(
     name: String, qty: Int, l: Double, w: Double, s: MaterialSettings,
-    grain: Boolean = false, notes: String = "", back: Boolean = false,
+    grain: Boolean = false, notes: String = "", back: Boolean = false, boxes: List<Box3> = emptyList(),
 ) = Part(
     name = name, qty = qty, lengthMm = r(l), widthMm = r(w),
     thicknessMm = if (back) s.backThicknessMm else s.carcassThicknessMm,
     material = if (back) s.backMaterial else s.carcassMaterial,
-    stock = Stock.SHEET, grainLocked = grain, notes = notes,
+    stock = Stock.SHEET, grainLocked = grain, notes = notes, boxes = boxes,
 )
 
+/** A flat panel lying in the front (x–y) plane: where it sits in the build. */
+private class PanelFrame(val x: Double, val y: Double, val z: Double, val w: Double, val h: Double)
+
 /** Splits a panel that is bigger than one sheet into equal strips; joints should land on a shelf/divider. */
-private fun splitPanel(name: String, l: Double, w: Double, s: MaterialSettings, back: Boolean, notes: String): List<Part> {
+private fun splitPanel(
+    name: String, l: Double, w: Double, s: MaterialSettings, back: Boolean, notes: String, frame: PanelFrame? = null,
+): List<Part> {
     val maxL = s.sheetLengthMm - 2 * s.edgeTrimMm
     val maxW = s.sheetWidthMm - 2 * s.edgeTrimMm
+    val th = if (back) s.backThicknessMm else s.carcassThicknessMm
     val long = max(l, w); val short = minOf(l, w)
-    if (long <= maxL && short <= maxW) return listOf(sheet(name, 1, l, w, s, notes = notes, back = back))
+    if (long <= maxL && short <= maxW) return listOf(sheet(name, 1, l, w, s, notes = notes, back = back,
+        boxes = frame?.let { listOf(Box3(it.x, it.y, it.z, it.w, it.h, th)) } ?: emptyList()))
     // Cut it into a grid of equal pieces; try both orientations and keep the one with fewer pieces.
     val aL = ceil(long / maxL).toInt(); val aS = ceil(short / maxW).toInt()
     val bL = ceil(long / maxW).toInt(); val bS = ceil(short / maxL).toInt()
     val (nL, nS) = if (aL * aS <= bL * bS) aL to aS else bL to bS
     val n = nL * nS
-    return listOf(sheet("$name ($n pieces)", n, long / nL, short / nS, s, back = back,
+    // lay the grid over the frame: the long count runs along the frame's longer side
+    val boxes = frame?.let { f ->
+        val (cols, rows) = if (f.h >= f.w) nS to nL else nL to nS
+        val cw = f.w / cols; val ch = f.h / rows
+        (0 until rows).flatMap { rI -> (0 until cols).map { cI -> Box3(f.x + cI * cw, f.y + rI * ch, f.z, cw, ch, th) } }
+    } ?: emptyList()
+    return listOf(sheet("$name ($n pieces)", n, long / nL, short / nS, s, back = back, boxes = boxes,
         notes = "Too big for one sheet: cut $n pieces (${nL} along the length × ${nS} across) and join them over a shelf, divider or batten. $notes"))
 }
 
@@ -113,6 +133,25 @@ private fun hingesFor(doorH: Double) = when {
 }
 
 private fun shelfCount(innerH: Double, spacing: Double) = max(1, (innerH / spacing).roundToInt() - 1)
+
+// ---- where carcass parts sit (x = left→right, y = up, z = wall→front) ----
+
+private fun sides(w: Double, h: Double, back: Double, t: Double, carcD: Double) =
+    listOf(Box3(0.0, 0.0, back, t, h, carcD), Box3(w - t, 0.0, back, t, h, carcD))
+
+private fun dividers(bays: Int, bayW: Double, t: Double, y0: Double, back: Double, innerH: Double, carcD: Double) =
+    (1 until bays).map { i -> Box3(t + i * bayW + (i - 1) * t, y0, back, t, innerH, carcD) }
+
+/** [perBay] evenly spaced shelves in each bay between y0 and y0 + innerH. */
+private fun shelvesIn(bays: Int, perBay: Int, bayW: Double, t: Double, y0: Double, innerH: Double, back: Double, depth: Double) =
+    (0 until bays).flatMap { bay ->
+        val x0 = t + bay * (bayW + t) + 1
+        (1..perBay).map { k -> Box3(x0, y0 + k * innerH / (perBay + 1) - t / 2, back, bayW - 2, t, depth) }
+    }
+
+/** Full-overlay doors across the front, standing on the plinth line. */
+private fun doorBoxes(doors: Int, doorW: Double, doorH: Double, gap: Double, plinth: Double, d: Double, t: Double) =
+    (0 until doors).map { i -> Box3(gap / 2 + i * (doorW + gap), plinth + gap / 2, d, doorW, doorH, t) }
 
 // ============================================================================
 
@@ -135,18 +174,26 @@ object BookcaseTemplate : Template(
         val shelves = perBay * bays
 
         val parts = mutableListOf(
-            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge. Drill 5 mm shelf-pin holes every 32 mm."),
-            sheet("Top", 1, inner, carcD, s, notes = "Fits between the sides. Edge band front edge."),
-            sheet("Bottom", 1, inner, carcD, s, notes = "Fits between the sides, top face at ${(plinth + t).mm()} mm."),
-            sheet("Plinth front", 1, inner, plinth, s, notes = "Under the bottom, flush with the front."),
-            sheet("Plinth rear rail", 1, inner, plinth, s, notes = "Under the bottom at the back."),
+            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge. Drill 5 mm shelf-pin holes every 32 mm.",
+                boxes = sides(w, h, b, t, carcD)),
+            sheet("Top", 1, inner, carcD, s, notes = "Fits between the sides. Edge band front edge.",
+                boxes = listOf(Box3(t, h - t, b, inner, t, carcD))),
+            sheet("Bottom", 1, inner, carcD, s, notes = "Fits between the sides, top face at ${(plinth + t).len()}.",
+                boxes = listOf(Box3(t, plinth, b, inner, t, carcD))),
+            sheet("Plinth front", 1, inner, plinth, s, notes = "Under the bottom, flush with the front.",
+                boxes = listOf(Box3(t, 0.0, d - t, inner, plinth, t))),
+            sheet("Plinth rear rail", 1, inner, plinth, s, notes = "Under the bottom at the back.",
+                boxes = listOf(Box3(t, 0.0, b, inner, plinth, t))),
         )
         if (bays > 1) parts += sheet("Divider", bays - 1, innerH, carcD, s, grain = true,
-            notes = "Between bottom and top. Edge band front edge. Drill shelf-pin holes both faces.")
+            notes = "Between bottom and top. Edge band front edge. Drill shelf-pin holes both faces.",
+            boxes = dividers(bays, bayW, t, plinth + t, b, innerH, carcD))
         parts += sheet("Shelf", shelves, bayW - 2, carcD - 20, s,
-            notes = "Adjustable, 2 mm play, set back 20 mm. Edge band front edge.")
+            notes = "Adjustable, 2 mm play, set back 20 mm. Edge band front edge.",
+            boxes = shelvesIn(bays, perBay, bayW, t, plinth + t, innerH, b, carcD - 20))
         if (!hints.noBack) parts += splitPanel("Back panel", h, w, s, back = true,
-            notes = "Screw into sides, top, bottom${if (bays > 1) ", dividers" else ""} – it squares the unit.")
+            notes = "Screw into sides, top, bottom${if (bays > 1) ", dividers" else ""} – it squares the unit.",
+            frame = PanelFrame(0.0, 0.0, 0.0, w, h))
 
         val joints = 4 + 2 * (bays - 1) + 4
         val hw = mutableListOf(
@@ -170,13 +217,13 @@ object BookcaseTemplate : Template(
             "Drill 5 mm shelf-pin holes on the inside of the sides${if (bays > 1) " and both faces of the dividers" else ""}: two rows, 40 mm in from front and back, every 32 mm. Use a scrap jig so every row matches.",
             "Screw the plinth front and rear rail under the bottom panel.",
             "Glue and screw the sides to the top and to the bottom/plinth assembly (pre-drill and countersink).",
-            if (bays > 1) "Fit the divider(s): measure ${bayW.mm()} mm bays from the inside of each side, then screw through top and bottom." else "Check the frame is square by measuring both diagonals – they must match.",
+            if (bays > 1) "Fit the divider(s): measure ${bayW.len()} bays from the inside of each side, then screw through top and bottom." else "Check the frame is square by measuring both diagonals – they must match.",
             if (!hints.noBack) "Lay the unit face-down, square it (equal diagonals), then screw on the back panel every 150 mm." else "Without a back the unit can rack – add a rear top rail and fix it firmly to the wall.",
             "Stand it up, fix it to the wall with the anti-tip brackets, then insert pins and shelves.",
         )
         return BuildPlan(
-            title = "Bookcase ${w.mm()}×${h.mm()}×${d.mm()} mm",
-            summary = "$bays bay${if (bays > 1) "s" else ""}, $shelves adjustable shelves, ${t.mm()} mm ${s.carcassMaterial.lowercase()} carcass on a ${plinth.mm()} mm plinth.",
+            title = "Bookcase ${Units.dims(w, h, d)}",
+            summary = "$bays bay${if (bays > 1) "s" else ""}, $shelves adjustable shelves, ${t.mm()} mm ${s.carcassMaterial.lowercase()} carcass on a ${plinth.len()} plinth.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",
         )
@@ -206,17 +253,24 @@ object CabinetTemplate : Template(
         val doorH = h - plinth - gap
 
         val parts = mutableListOf(
-            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge. Shelf-pin holes inside."),
-            sheet("Top", 1, inner, carcD, s, notes = "Between the sides."),
-            sheet("Bottom", 1, inner, carcD, s, notes = "Between the sides, on the plinth."),
-            sheet("Plinth front", 1, inner, plinth, s, notes = "Set back 20 mm for toe space."),
-            sheet("Plinth rear rail", 1, inner, plinth, s),
+            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge. Shelf-pin holes inside.",
+                boxes = sides(w, h, b, t, carcD)),
+            sheet("Top", 1, inner, carcD, s, notes = "Between the sides.", boxes = listOf(Box3(t, h - t, b, inner, t, carcD))),
+            sheet("Bottom", 1, inner, carcD, s, notes = "Between the sides, on the plinth.",
+                boxes = listOf(Box3(t, plinth, b, inner, t, carcD))),
+            sheet("Plinth front", 1, inner, plinth, s, notes = "Set back 20 mm for toe space.",
+                boxes = listOf(Box3(t, 0.0, d - 20 - t, inner, plinth, t))),
+            sheet("Plinth rear rail", 1, inner, plinth, s, boxes = listOf(Box3(t, 0.0, b, inner, plinth, t))),
         )
-        if (bays > 1) parts += sheet("Divider", bays - 1, innerH, carcD, s, grain = true, notes = "Edge band front edge.")
-        parts += sheet("Shelf", shelves, bayW - 2, carcD - 20, s, notes = "Adjustable. Edge band front edge.")
+        if (bays > 1) parts += sheet("Divider", bays - 1, innerH, carcD, s, grain = true, notes = "Edge band front edge.",
+            boxes = dividers(bays, bayW, t, plinth + t, b, innerH, carcD))
+        parts += sheet("Shelf", shelves, bayW - 2, carcD - 20, s, notes = "Adjustable. Edge band front edge.",
+            boxes = shelvesIn(bays, perBay, bayW, t, plinth + t, innerH, b, carcD - 20))
         parts += sheet("Door", doors, doorH, doorW, s, grain = true,
-            notes = "Full overlay, ${gap.mm()} mm gaps. Edge band all 4 edges. 35 mm hinge cups 22 mm from edge.")
-        parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.")
+            notes = "Full overlay, ${gap.mm()} mm gaps. Edge band all 4 edges. 35 mm hinge cups 22 mm from edge.",
+            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, t))
+        parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.",
+            frame = PanelFrame(0.0, plinth, 0.0, w, h - plinth))
 
         val hingeEach = hingesFor(doorH)
         val joints = 4 + 2 * (bays - 1) + 4
@@ -232,7 +286,7 @@ object CabinetTemplate : Template(
             edgeBandingItem(2 * h + 2 * inner + shelves * bayW + doors * 2 * (doorW + doorH)),
         )
         if (hints.wantsDrawers) warnings += "Drawers aren't in the offline cabinet template – tap \"Ask Claude\" for drawers."
-        if (doorW > 600) warnings += "Doors wider than 600 mm (${doorW.mm()}) may sag – consider ${doors + 1} doors."
+        if (doorW > 600) warnings += "Doors wider than 600 mm (${doorW.len()}) may sag – consider ${doors + 1} doors."
 
         val steps = listOf(
             "Cut all parts from the cut layouts and label them with their P-numbers.",
@@ -245,8 +299,8 @@ object CabinetTemplate : Template(
             "Fit handles, fix the cabinet to the wall, insert shelves.",
         )
         return BuildPlan(
-            title = "Cabinet ${w.mm()}×${h.mm()}×${d.mm()} mm",
-            summary = "$doors door${if (doors > 1) "s" else ""}, $shelves adjustable shelf/shelves, ${t.mm()} mm ${s.carcassMaterial.lowercase()} on a ${plinth.mm()} mm plinth.",
+            title = "Cabinet ${Units.dims(w, h, d)}",
+            summary = "$doors door${if (doors > 1) "s" else ""}, $shelves adjustable shelf/shelves, ${t.mm()} mm ${s.carcassMaterial.lowercase()} on a ${plinth.len()} plinth.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",
         )
@@ -275,22 +329,34 @@ object WardrobeTemplate : Template(
         val doorH = h - plinth - gap
         val hingeEach = hingesFor(doorH)
 
+        val hatY = h - t - 300 - t
         val parts = mutableListOf(
-            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge."),
-            sheet("Top", 1, inner, carcD, s),
-            sheet("Bottom", 1, inner, carcD, s),
-            sheet("Plinth front", 1, inner, plinth, s),
-            sheet("Plinth rear rail", 1, inner, plinth, s),
-            sheet("Hat shelf", bays, bayW - 2, carcD - 20, s, notes = "Fixed 300 mm below the top. Edge band front."),
+            sheet("Side", 2, h, carcD, s, grain = true, notes = "Edge band front edge.", boxes = sides(w, h, b, t, carcD)),
+            sheet("Top", 1, inner, carcD, s, boxes = listOf(Box3(t, h - t, b, inner, t, carcD))),
+            sheet("Bottom", 1, inner, carcD, s, boxes = listOf(Box3(t, plinth, b, inner, t, carcD))),
+            sheet("Plinth front", 1, inner, plinth, s, boxes = listOf(Box3(t, 0.0, d - t, inner, plinth, t))),
+            sheet("Plinth rear rail", 1, inner, plinth, s, boxes = listOf(Box3(t, 0.0, b, inner, plinth, t))),
+            sheet("Hat shelf", bays, bayW - 2, carcD - 20, s, notes = "Fixed 300 mm below the top. Edge band front.",
+                boxes = (0 until bays).map { bay -> Box3(t + bay * (bayW + t) + 1, hatY, b, bayW - 2, t, carcD - 20) }),
         )
-        if (bays > 1) parts += sheet("Divider", bays - 1, innerH, carcD, s, grain = true, notes = "Edge band front edge.")
-        if (extraShelves > 0) parts += sheet("Extra shelf", extraShelves, bayW - 2, carcD - 20, s, notes = "Adjustable.")
-        parts += sheet("Door", doors, doorH, doorW, s, grain = true, notes = "Full overlay. Edge band all edges.")
-        parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.")
+        if (bays > 1) parts += sheet("Divider", bays - 1, innerH, carcD, s, grain = true, notes = "Edge band front edge.",
+            boxes = dividers(bays, bayW, t, plinth + t, b, innerH, carcD))
+        if (extraShelves > 0) parts += sheet("Extra shelf", extraShelves, bayW - 2, carcD - 20, s, notes = "Adjustable.",
+            boxes = (0 until extraShelves).map { j ->
+                val bay = j % bays
+                val inBay = (extraShelves - bay + bays - 1) / bays   // how many land in this bay
+                val k = j / bays + 1
+                val span = hatY - (plinth + t)
+                Box3(t + bay * (bayW + t) + 1, plinth + t + k * span / (inBay + 1) - t / 2, b, bayW - 2, t, carcD - 20)
+            })
+        parts += sheet("Door", doors, doorH, doorW, s, grain = true, notes = "Full overlay. Edge band all edges.",
+            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, t))
+        parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.",
+            frame = PanelFrame(0.0, plinth, 0.0, w, h - plinth))
 
         val joints = 4 + 2 * (bays - 1) + 4 + 2 * bays
         val hw = listOf(
-            HardwareItem("Wardrobe rail (oval)", bays, "Cut to ${(bayW - 2).mm()} mm each"),
+            HardwareItem("Wardrobe rail (oval)", bays, "Cut to ${(bayW - 2).len()} each"),
             HardwareItem("Rail end supports", bays * 2, "Fix 50 mm below hat shelf, centred front-to-back"),
             HardwareItem("Concealed hinges, full overlay, soft-close", doors * hingeEach, "35 mm cup, 110°"),
             HardwareItem("Handles", doors, ""),
@@ -302,8 +368,8 @@ object WardrobeTemplate : Template(
             edgeBandingItem(2 * h + (bays - 1) * innerH + (bays + extraShelves) * bayW + doors * 2 * (doorW + doorH)),
         ).filter { it.qty > 0 }
 
-        if (h > s.sheetLengthMm - 2 * s.edgeTrimMm) warnings += "Sides (${h.mm()} mm) are longer than your sheets – use a taller plinth or longer sheets."
-        if (h > 2350) warnings += "A ${h.mm()} mm unit can't be tilted upright under a typical 2500 mm ceiling – build it in place or leave 100 mm+ clearance."
+        if (h > s.sheetLengthMm - 2 * s.edgeTrimMm) warnings += "Sides (${h.len()}) are longer than your sheets – use a taller plinth or longer sheets."
+        if (h > 2350) warnings += "A ${h.len()} unit can't be tilted upright under a typical 2500 mm ceiling – build it in place or leave 100 mm+ clearance."
         if (hints.wantsDrawers) warnings += "Drawers aren't in the offline wardrobe template – tap \"Ask Claude\" for drawers."
 
         val steps = listOf(
@@ -313,11 +379,11 @@ object WardrobeTemplate : Template(
             "Fit the hat shelf in each bay 300 mm below the top with screws through the sides/divider.",
             "Square the carcass (equal diagonals) and screw on the back panel.",
             "Stand it up, fix it to the wall with the anti-tip brackets.",
-            "Cut each rail to ${(bayW - 2).mm()} mm and fit it on its end supports 50 mm below the hat shelf.",
+            "Cut each rail to ${(bayW - 2).len()} and fit it on its end supports 50 mm below the hat shelf.",
             "Drill hinge cups, hang doors (${hingeEach} hinges each), adjust gaps, fit handles.",
         )
         return BuildPlan(
-            title = "Wardrobe ${w.mm()}×${h.mm()}×${d.mm()} mm",
+            title = "Wardrobe ${Units.dims(w, h, d)}",
             summary = "$bays hanging bay${if (bays > 1) "s" else ""} with hat shelf and rail, $doors doors.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",
@@ -341,10 +407,14 @@ object DeskTemplate : Template(
         val legD = d - 30
 
         val parts = listOf(
-            sheet("Top layer", 2, w, d, s, notes = "Glue and screw two layers for a stiff ${topT.mm()} mm top. Edge band front and ends."),
-            sheet("Leg panel", 2, h - topT, legD, s, grain = true, notes = "Flush with the back of the top, 30 mm in from the front."),
-            sheet("Modesty panel", 1, w - 2 * t, 350.0, s, notes = "Between the legs, 100 mm back from the front edge."),
-            sheet("Rear rail", 1, w - 2 * t, 100.0, s, notes = "Between the legs at the back, under the top."),
+            sheet("Top layer", 2, w, d, s, notes = "Glue and screw two layers for a stiff ${topT.mm()} mm top. Edge band front and ends.",
+                boxes = listOf(Box3(0.0, h - topT, 0.0, w, t, d), Box3(0.0, h - t, 0.0, w, t, d))),
+            sheet("Leg panel", 2, h - topT, legD, s, grain = true, notes = "Flush with the back of the top, 30 mm in from the front.",
+                boxes = listOf(Box3(0.0, 0.0, 0.0, t, h - topT, legD), Box3(w - t, 0.0, 0.0, t, h - topT, legD))),
+            sheet("Modesty panel", 1, w - 2 * t, 350.0, s, notes = "Between the legs, 100 mm back from the front edge.",
+                boxes = listOf(Box3(t, h - topT - 350, d - 100 - t, w - 2 * t, 350.0, t))),
+            sheet("Rear rail", 1, w - 2 * t, 100.0, s, notes = "Between the legs at the back, under the top.",
+                boxes = listOf(Box3(t, h - topT - 100, 0.0, w - 2 * t, 100.0, t))),
         )
         val hw = listOf(
             HardwareItem("Steel corner brackets", 8, "40 mm, with 4×16 mm screws"),
@@ -363,7 +433,7 @@ object DeskTemplate : Template(
             "Drill the cable grommet hole at rear centre, fit feet, flip upright.",
         )
         return BuildPlan(
-            title = "Desk ${w.mm()}×${h.mm()}×${d.mm()} mm",
+            title = "Desk ${Units.dims(w, h, d)}",
             summary = "Panel-leg desk with a ${topT.mm()} mm laminated top, modesty panel and cable grommet.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",
@@ -387,15 +457,25 @@ object WorkbenchTemplate : Template(
         val frameL = w - 100
         val frameD = d - 100
         val timber = "Timber (planed)"
-        fun tb(name: String, qty: Int, len: Double, notes: String = "") =
-            Part(name, qty, r(len), wide, thin, timber, Stock.TIMBER, notes = notes)
+        fun tb(name: String, qty: Int, len: Double, notes: String = "", boxes: List<Box3> = emptyList()) =
+            Part(name, qty, r(len), wide, thin, timber, Stock.TIMBER, notes = notes, boxes = boxes)
+        val railYs = listOf(h - topT - wide, 150.0)
 
         val parts = listOf(
-            tb("Leg", 4, h - topT, "Square ends. Wide face to the front."),
-            tb("Long rail", 4, frameL, "2 at the top, 2 at 150 mm from the floor, screwed to the outside of the legs."),
-            tb("Short rail", 4, frameD - 2 * thin, "Between the long rails at each end."),
-            sheet("Top layer", 2, w, d, s, notes = "Two layers glued and screwed = ${topT.mm()} mm top, 50 mm overhang."),
-            sheet("Lower shelf", 1, frameL, frameD, s, notes = "Notch ${thin.mm()}×${wide.mm()} mm at each corner around the legs."),
+            tb("Leg", 4, h - topT, "Square ends. Wide face to the front.",
+                boxes = listOf(50.0, 50 + frameL - wide).flatMap { x ->
+                    listOf(50 + thin, 50 + frameD - 2 * thin).map { z -> Box3(x, 0.0, z, wide, h - topT, thin) }
+                }),
+            tb("Long rail", 4, frameL, "2 at the top, 2 at 150 mm from the floor, screwed to the outside of the legs.",
+                boxes = railYs.flatMap { y -> listOf(50.0, 50 + frameD - thin).map { z -> Box3(50.0, y, z, frameL, wide, thin) } }),
+            tb("Short rail", 4, frameD - 2 * thin, "Between the long rails at each end.",
+                boxes = railYs.flatMap { y ->
+                    listOf(50 + wide, 50 + frameL - wide - thin).map { x -> Box3(x, y, 50 + thin, thin, wide, frameD - 2 * thin) }
+                }),
+            sheet("Top layer", 2, w, d, s, notes = "Two layers glued and screwed = ${topT.mm()} mm top, 50 mm overhang.",
+                boxes = listOf(Box3(0.0, h - topT, 0.0, w, t, d), Box3(0.0, h - t, 0.0, w, t, d))),
+            sheet("Lower shelf", 1, frameL, frameD, s, notes = "Notch ${thin.mm()}×${wide.mm()} mm at each corner around the legs.",
+                boxes = listOf(Box3(50.0, 150 + wide, 50.0, frameL, t, frameD))),
         )
         val hw = listOf(
             HardwareItem("Structural screws", 48, "6×90 mm (frame joints, 3 per joint)"),
@@ -410,7 +490,7 @@ object WorkbenchTemplate : Template(
             "Glue and screw the two top layers together, then fix the top to the frame from below, 50 mm overhang all round.",
         )
         return BuildPlan(
-            title = "Workbench ${w.mm()}×${h.mm()}×${d.mm()} mm",
+            title = "Workbench ${Units.dims(w, h, d)}",
             summary = "Timber-frame bench (${s.timberSection} mm), ${topT.mm()} mm double-layer top and a lower shelf.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",
@@ -437,7 +517,11 @@ object WallShelvesTemplate : Template(
         val spacing = h / (count + 1)
         val parts = listOf(
             sheet("Shelf layer", count * 2, w, d, s, grain = true,
-                notes = "Glue pairs face to face = ${(2 * t).mm()} mm thick shelves. Edge band front and ends."),
+                notes = "Glue pairs face to face = ${(2 * t).mm()} mm thick shelves. Edge band front and ends.",
+                boxes = (1..count).flatMap { k ->
+                    val y = spacing * k
+                    listOf(Box3(0.0, y, 0.0, w, t, d), Box3(0.0, y + t, 0.0, w, t, d))
+                }),
         )
         val hw = listOf(
             HardwareItem("Hidden floating-shelf brackets (rod type)", brackets * count, "Rods ≥ ${(d * 0.7).roundToInt()} mm long, 12 mm Ø"),
@@ -448,13 +532,13 @@ object WallShelvesTemplate : Template(
         if (w > 1200) warnings += "Shelves over 1200 mm need a bracket every 400 mm and a solid wall."
         val steps = listOf(
             "Cut the shelf layers and glue them in pairs; clamp flat overnight. Sand flush and edge band.",
-            "Mark a level line for each shelf, about ${spacing.roundToInt()} mm apart over a ${h.mm()} mm zone.",
+            "Mark a level line for each shelf, about ${spacing.roundToInt()} mm apart over a ${h.len()} zone.",
             "Fix the brackets on each line: $brackets per shelf, evenly spaced, ending 100 mm from each end. Check for pipes and cables before drilling.",
             "Hold each shelf against its brackets, mark the rod positions on the back edge, and drill matching holes 1 mm oversize, centred in the thickness.",
             "Slide the shelves onto the rods. A dab of construction adhesive in the holes stops them pulling off.",
         )
         return BuildPlan(
-            title = "$count floating shelves ${w.mm()}×${d.mm()} mm",
+            title = "$count floating shelves ${Units.dims(w, d)}",
             summary = "$count shelves, ${(2 * t).mm()} mm thick, on $brackets hidden brackets each.",
             widthMm = w, heightMm = h, depthMm = d,
             parts = parts, hardware = hw, steps = steps, warnings = warnings, source = "template:$id",

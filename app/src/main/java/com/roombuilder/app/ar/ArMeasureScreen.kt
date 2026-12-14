@@ -43,7 +43,7 @@ import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableSdkTooOldException
 import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
 import com.roombuilder.app.model.Measurement
-import com.roombuilder.app.model.cm
+import com.roombuilder.app.model.len
 
 val MEASURE_LABELS = listOf(
     "Wall width", "Ceiling height", "Alcove width", "Alcove depth", "Floor length",
@@ -232,7 +232,7 @@ fun ArMeasureScreen(onDone: (List<Measurement>) -> Unit, onCancel: () -> Unit) {
             val a = snapshot.points.getOrNull(2 * i); val b = snapshot.points.getOrNull(2 * i + 1)
             if (a != null && b != null) {
                 DistanceTag(
-                    text = (labels.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { "$it · " } ?: "") + len.cm(),
+                    text = (labels.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { "$it · " } ?: "") + len.len(),
                     x = (a.x + b.x) / 2, y = (a.y + b.y) / 2,
                 )
             }
@@ -249,7 +249,7 @@ fun ArMeasureScreen(onDone: (List<Measurement>) -> Unit, onCancel: () -> Unit) {
             }
             snapshot.liveLengthMm?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it.cm(), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Text(it.len(), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -260,7 +260,7 @@ fun ArMeasureScreen(onDone: (List<Measurement>) -> Unit, onCancel: () -> Unit) {
                     itemsIndexed(snapshot.segmentLengthsMm) { i, len ->
                         AssistChip(
                             onClick = { askLabelFor = i },
-                            label = { Text("${labels.getOrNull(i)?.ifBlank { "Measurement ${i + 1}" }} ${len.cm()}") },
+                            label = { Text("${labels.getOrNull(i)?.ifBlank { "Measurement ${i + 1}" }} ${len.len()}") },
                             colors = AssistChipDefaults.assistChipColors(containerColor = Color.White),
                         )
                     }
@@ -298,7 +298,7 @@ fun ArMeasureScreen(onDone: (List<Measurement>) -> Unit, onCancel: () -> Unit) {
             title = { Text("What did you measure?") },
             text = {
                 Column {
-                    snapshot.segmentLengthsMm.getOrNull(idx)?.let { Text(it.cm(), style = MaterialTheme.typography.headlineSmall) }
+                    snapshot.segmentLengthsMm.getOrNull(idx)?.let { Text(it.len(), style = MaterialTheme.typography.headlineSmall) }
                     Spacer(Modifier.height(8.dp))
                     MEASURE_LABELS.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
