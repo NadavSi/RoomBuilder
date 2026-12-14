@@ -3,6 +3,7 @@
 Room Builder is an Android app. You photograph a space and draw measurements on the photo (or scan it with AR, or type sizes), describe what you want to build, and the app gives you:
 
 - **A 3D view** of the finished build that you can turn and zoom, with an X-ray mode, and **the build drawn into your photo** at true scale.
+- **A 3D room**: the room rebuilt as a box from your photos (walls, floor and ceiling textured from them) with the build standing in it, to look at from any side. **Erase objects** brushes furniture and clutter out of a photo; the gap is filled from the wall or floor around it.
 - **A blueprint**: front, side and plan views to scale, with overall and bay dimensions and part numbers, plus the materials list.
 
 - **A parts and cut list**: every piece with its exact length × width × thickness in mm, quantity, material and notes.
@@ -45,6 +46,12 @@ Units (mm / cm / m) are in Settings; sizes are shown and typed in that unit, and
 3. Describe the build and tap **Make the plan**. If a template matches it's used straight away. Otherwise, or if you tap **Ask Claude**, Claude designs it.
 4. Look through the 3D / Blueprint / Parts / Cuts / Hardware / Steps tabs, then tap **Share PDF** (it includes the blueprint and the 3D view) to take the plan to the timber yard.
 
+**Seeing it in your room** (3D tab):
+
+- **In your photo** draws the build into the photo. Tap **Adjust** above the photo for the see-through, turn, tilt and lean sliders; they sit over the photo so you can watch the build while you move them.
+- **3D room** needs a photo with a scale rectangle on a wall. The room starts as wide as the photo shows the wall and deep enough to reach where you stood; set its width, height, depth and position under **Adjust**. Parts of the room no photo shows are drawn in the wall's or floor's own colour. More photos of the room taken with the same scale sheet still in place can be ticked under **Adjust** to fill more in.
+- **Erase objects**: brush over anything in the way (a sofa, boxes, a radiator) and turn on **Show result** to check the fill. It works best on plain walls and floors. Erased photos are used both in the photo view and in the 3D room.
+
 ## Notes and limits
 
 - AR measuring needs a phone that supports ARCore ([list of supported phones](https://developers.google.com/ar/devices)). Phones with a depth sensor measure walls better. Without ARCore, type the sizes in.
@@ -62,6 +69,8 @@ Units (mm / cm / m) are in Settings; sizes are shown and typed in that unit, and
 | `photo/` | Photo measuring screen: reference, lines, magnifier |
 | `engine/Homography.kt` | Perspective correction and photo-line lengths |
 | `render/` | 3D view (painter's order by box) and blueprint drawing – the same code draws the screen and the PDF |
+| `render/RoomScene.kt`, `RoomSetup.kt` | The 3D room: box surfaces cut into tiles, each textured from the photo that sees it best |
+| `engine/Inpaint.kt` | Filling erased objects: push-pull smooth fill plus texture copied from a nearby clean patch |
 | `data/PhotoStore.kt` | Importing photos upright and the annotated copy sent to Claude |
 | `engine/Templates.kt` | Offline build templates (parametric parts, hardware, steps) |
 | `engine/ClaudePlanner.kt` | Claude Messages API call with a forced `submit_plan` tool for structured output |

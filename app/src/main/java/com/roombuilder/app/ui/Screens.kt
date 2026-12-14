@@ -824,36 +824,56 @@ private fun PlanSummary(plan: BuildPlan) {
 @Composable
 private fun ModelTab(vm: AppViewModel, plan: BuildPlan) {
     val placeables = vm.project.photos.filter { it.canPlace() }
+    val roomPhotos = vm.project.photos.filter { it.canRoom() }
     var photoId by rememberSaveable(vm.project.id) { mutableStateOf<String?>(null) }
     val placeable = placeables.firstOrNull { it.id == photoId } ?: placeables.firstOrNull()
-    var inPhoto by rememberSaveable(vm.project.id) { mutableStateOf(vm.showInPhoto) }
+    // 0 the model on its own, 1 drawn into a photo, 2 standing in a 3D room made from the photos
+    var mode by rememberSaveable(vm.project.id) { mutableStateOf(if (vm.showInPhoto) 1 else 0) }
+    val modes = buildList {
+        add("Model")
+        if (placeable != null) add("In your photo")
+        if (roomPhotos.isNotEmpty()) add("3D room")
+    }
+    val modeLabel = when (mode) { 1 -> "In your photo"; 2 -> "3D room"; else -> "Model" }.takeIf { it in modes } ?: "Model"
+    var erasing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         vm.planNote?.let { Hint(it) }
-        if (placeable != null) {
+        if (modes.size > 1) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("Model", "In your photo").forEachIndexed { i, l ->
-                    SegmentedButton(selected = inPhoto == (i == 1), onClick = { inPhoto = i == 1 }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(l) }
+                modes.forEachIndexed { i, l ->
+                    SegmentedButton(
+                        selected = modeLabel == l,
+                        onClick = { mode = when (l) { "In your photo" -> 1; "3D room" -> 2; else -> 0 } },
+                        shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                    ) { Text(l, maxLines = 1) }
                 }
             }
         }
-        // with several scaled photos, pick which one to stand it in
-        if (inPhoto && placeables.size > 1) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                placeables.forEach { ph ->
-                    val n = vm.project.photos.indexOf(ph) + 1
-                    FilterChip(selected = ph.id == placeable?.id, onClick = { photoId = ph.id }, label = { Text("Photo $n") })
+        when (modeLabel) {
+            "In your photo" -> {
+                // with several scaled photos, pick which one to stand it in
+                if (placeables.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    placeables.forEach { ph ->
+                        val n = vm.project.photos.indexOf(ph) + 1
+                        FilterChip(selected = ph.id == placeable?.id, onClick = { photoId = ph.id }, label = { Text("Photo $n") })
+                    }
                 }
+                val bmp = placeable?.let { vm.cleanBitmap(it) }
+                if (placeable != null && bmp != null) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        InRoomView(plan, placeable, bmp, toolbar = { OutlinedButton(onClick = { erasing = true }) { Text("Erase objects") } }) { a, t, ti, l, off -> vm.setPlacement(placeable.id, a, t, ti, l, off) }
+                    }
+                }
+                if (erasing && placeable != null) EraseDialog(vm, placeable) { erasing = false }
             }
-        }
-        val bmp = placeable?.let { vm.bitmap(it) }
-        if (inPhoto && placeable != null && bmp != null) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                InRoomView(plan, placeable, bmp) { a, t, ti, l, off -> vm.setPlacement(placeable.id, a, t, ti, l, off) }
+            "3D room" -> Room3DView(vm, plan, roomPhotos, Modifier.weight(1f))
+            else -> {
+                Model3DView(plan, Modifier.weight(1f))
+                if (placeable == null && vm.project.photos.isNotEmpty())
+                    Hint("Set a scale on a photo to see the build drawn into it.")
+                else if (placeable != null && roomPhotos.isEmpty())
+                    Hint("Mark a scale rectangle on a wall in a photo to see the build in a 3D model of your room.")
             }
-        } else {
-            Model3DView(plan, Modifier.weight(1f))
-            if (placeable == null && vm.project.photos.isNotEmpty())
-                Hint("Set a scale on a photo to see the build drawn into it.")
         }
     }
 }

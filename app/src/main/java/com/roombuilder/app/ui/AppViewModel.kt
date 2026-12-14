@@ -3,6 +3,7 @@ package com.roombuilder.app.ui
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -20,6 +21,9 @@ import com.roombuilder.app.engine.PhotoMath
 import com.roombuilder.app.engine.PlanResult
 import com.roombuilder.app.engine.PlanRouter
 import com.roombuilder.app.model.BuildPlan
+import com.roombuilder.app.model.EraseStroke
+import com.roombuilder.app.model.RoomSettings
+import com.roombuilder.app.engine.Inpaint
 import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
 import com.roombuilder.app.model.Measurement
@@ -145,6 +149,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether the 3D tab opens on the photo view (it remembers the choice per project after that). */
     var showInPhoto by mutableStateOf(false)
 
+    companion object {
+        /** Cleaned photos and room textures are this many pixels on their long side, at most. */
+        const val CLEAN_SIDE = 1400
+    }
+
     fun rename(p: Project, name: String) {
         val n = name.trim().ifEmpty { return }
         if (project.id == p.id) { project = project.copy(name = n); save() }
@@ -245,9 +254,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { p -> p.copy(photos = p.photos.map { if (it.id == id) it.copy(anchor = anchor) else it }) }
     }
 
+    fun setErase(id: String, strokes: List<EraseStroke>) {
+        update { p -> p.copy(photos = p.photos.map { if (it.id == id) it.copy(erase = strokes) else it }) }
+    }
+
+    fun setRoom(room: RoomSettings) { update { it.copy(room = room) } }
+
+    /** Photos with things brushed out: the strokes they were cleaned for, and the result (scaled down). */
+    private val cleaned = mutableStateMapOf<String, Pair<List<EraseStroke>, ImageBitmap>>()
+    private val cleaning = mutableStateMapOf<String, Boolean>()
+
+    /** Whether a photo's brushed-out parts are still being filled in. */
+    fun isCleaning(id: String) = cleaning[id] == true
+
+    /**
+     * The photo with its brushed-out parts filled in. The fill runs in the background: until it's
+     * done this is the last result, or the photo as taken.
+     */
+    fun cleanBitmap(s: PhotoSheet): ImageBitmap? {
+        if (s.erase.isEmpty()) return bitmap(s)
+        val have = cleaned[s.id]
+        if (have != null && have.first == s.erase) return have.second
+        if (cleaning[s.id] != true) {
+            cleaning[s.id] = true
+            val strokes = s.erase
+            viewModelScope.launch {
+                val out = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val src = photos.load(s) ?: return@runCatching null
+                        val k = minOf(1f, CLEAN_SIDE.toFloat() / maxOf(src.width, src.height))
+                        val bm = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true) else src
+                        val w = bm.width; val h = bm.height
+                        val px = IntArray(w * h); bm.getPixels(px, 0, w, 0, 0, w, h)
+                        val filled = Inpaint.fill(px, w, h, Inpaint.mask(strokes, w, h, w.toFloat() / s.w))
+                        android.graphics.Bitmap.createBitmap(filled, w, h, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+                    }.getOrNull()
+                }
+                if (out != null) cleaned[s.id] = strokes to out
+                cleaning[s.id] = false
+            }
+        }
+        return have?.second ?: bitmap(s)
+    }
+
     fun deletePhoto(id: String) {
         project.photos.firstOrNull { it.id == id }?.let { photos.delete(it) }
-        bitmaps.remove(id)
+        bitmaps.remove(id); cleaned.remove(id)
         update { p -> p.copy(photos = p.photos.filter { it.id != id }, measurements = p.measurements.filter { it.photoId != id }) }
         save()
         screen = Screen.Editor

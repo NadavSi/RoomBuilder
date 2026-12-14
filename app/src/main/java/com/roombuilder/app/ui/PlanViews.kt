@@ -209,6 +209,8 @@ fun PhotoSheet.canPlace(): Boolean = ref != null &&
 @Composable
 fun InRoomView(
     plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitmap,
+    /** More buttons for the row above the photo, left of Adjust. */
+    toolbar: @Composable RowScope.() -> Unit = {},
     onPlace: (anchor: P2, turn: Float, tilt: Float, lean: Float, offset: Float) -> Unit,
 ) {
     val ref = sheet.ref ?: return
@@ -216,23 +218,14 @@ fun InRoomView(
     val toImage = remember(toPlane) { toPlane?.inverse() }
     val pose = remember(toImage, sheet.focal35) { toImage?.let { CameraPose.from(it, sheet.w, sheet.h, sheet.focal35) } }
     if (toPlane == null || toImage == null || pose == null) {
-        FlatInRoomView(plan, sheet, bitmap) { a -> onPlace(a, sheet.turnDeg, sheet.tiltDeg, sheet.leanDeg, sheet.offsetMm) }
+        FlatInRoomView(plan, sheet, bitmap, toolbar) { a -> onPlace(a, sheet.turnDeg, sheet.tiltDeg, sheet.leanDeg, sheet.offsetMm) }
         return
     }
     if (plan.placed().isEmpty()) { Text("This plan has no part positions to draw."); return }
 
     val quad = remember(ref) { PhotoMath.orderQuad(ref.pts) }
     val refCentre = remember(quad) { P2(quad.sumOf { it.x.toDouble() }.toFloat() / 4, quad.sumOf { it.y.toDouble() }.toFloat() / 4) }
-    val defaultAnchor = remember(pose, ref.surface) {
-        if (ref.surface == Surface.FLOOR) refCentre
-        else {
-            // where the floor meets this wall if the phone was held at about 1.4 m
-            val (u, _) = toPlane.map(refCentre.x.toDouble(), refCentre.y.toDouble())
-            val (ix, iy) = toImage.map(u, pose.eye[1] + PhotoPlacement.CAMERA_HEIGHT_MM)
-            if (ix.isFinite() && iy.isFinite() && ix in 0.0..sheet.w.toDouble() && iy in 0.0..sheet.h.toDouble()) P2(ix.toFloat(), iy.toFloat())
-            else P2(refCentre.x, sheet.h * 0.92f)
-        }
-    }
+    val defaultAnchor = remember(pose, ref) { PhotoPlacement.defaultAnchor(sheet, toPlane, toImage, pose) }
     var anchor by remember(sheet.id, ref) { mutableStateOf(sheet.anchor ?: defaultAnchor) }
     var turn by remember(sheet.id) { mutableFloatStateOf(sheet.turnDeg) }
     var tilt by remember(sheet.id) { mutableFloatStateOf(sheet.tiltDeg) }
@@ -275,11 +268,14 @@ fun InRoomView(
         }
     }
 
+    var adjusting by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AdjustToggle(adjusting, { adjusting = it }, toolbar)
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, Line)) {
+          Box(Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds()) {
             var boxSize by remember { mutableStateOf(IntSize.Zero) }
             Box(
-                Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds()
+                Modifier.fillMaxSize()
                     .onSizeChanged { boxSize = it }
                     .pointerInput(sheet.id) {
                         // one finger slides it along its surface, two fingers twist it
@@ -349,6 +345,24 @@ fun InRoomView(
                     }
                 }
             }
+            if (adjusting) OverlayPanel(Modifier.align(Alignment.TopCenter)) {
+                OverlaySlider("See-through", opacity, 0.25f..1f, onChange = { opacity = it })
+                OverlaySlider("Turn ${turn.roundToInt()}°", turn, -180f..180f, onChange = { turn = it }, onDone = { save() })
+                OverlaySlider("Tilt ${tilt.roundToInt()}°", tilt, -45f..45f, onChange = { tilt = it }, onDone = { save() })
+                OverlaySlider("Lean ${lean.roundToInt()}°", lean, -45f..45f, onChange = { lean = it }, onDone = { save() })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        (if (wall) "Out from the wall " else "Up off the floor ") + Units.fmt(offset.toDouble()),
+                        style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { anchor = defaultAnchor; turn = 0f; tilt = 0f; lean = 0f; offset = 0f; save() },
+                        enabled = turn != 0f || tilt != 0f || lean != 0f || offset != 0f || anchor != defaultAnchor,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Reset") }
+                }
+            }
+          }
         }
         Text(
             (if (turning) "Turn: drag a coloured arrow sideways to turn the build about it – red tips it toward you, blue spins it, green leans it."
@@ -357,30 +371,6 @@ fun InRoomView(
                 " Or drag the photo to slide it, and twist with two fingers to spin it.",
             style = MaterialTheme.typography.bodySmall,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("See-through", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
-            Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.25f..1f, modifier = Modifier.weight(1f))
-        }
-        @Composable
-        fun AngleRow(name: String, value: Float, range: ClosedFloatingPointRange<Float>, set: (Float) -> Unit) =
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$name ${value.roundToInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
-                Slider(value = value, onValueChange = set, onValueChangeFinished = { save() },
-                    valueRange = range, modifier = Modifier.weight(1f))
-            }
-        AngleRow("Turn", turn, -180f..180f) { turn = it }
-        AngleRow("Tilt", tilt, -45f..45f) { tilt = it }
-        AngleRow("Lean", lean, -45f..45f) { lean = it }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                (if (wall) "Out from the wall " else "Up off the floor ") + Units.fmt(offset.toDouble()),
-                style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = { anchor = defaultAnchor; turn = 0f; tilt = 0f; lean = 0f; offset = 0f; save() },
-                enabled = turn != 0f || tilt != 0f || lean != 0f || offset != 0f || anchor != defaultAnchor,
-            ) { Text("Reset") }
-        }
         Text(
             if (wall) "Standing against the wall your scale rectangle (\"${ref.name}\") is on; the dot is where it meets the floor." +
                 (if (sheet.anchor == null) " It starts where the floor would be if the photo was taken at about 1.4 m high." else "")
@@ -391,6 +381,41 @@ fun InRoomView(
             Text(w, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A6312))
         }
     }
+}
+
+/** The button above the photo that shows or hides the adjustment sliders on it. */
+@Composable
+internal fun AdjustToggle(adjusting: Boolean, set: (Boolean) -> Unit, leading: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        leading()
+        Spacer(Modifier.weight(1f))
+        if (adjusting) FilledTonalButton(onClick = { set(false) }) { Text("Hide adjustments") }
+        else OutlinedButton(onClick = { set(true) }) { Text("Adjust") }
+    }
+}
+
+/**
+ * Sliders laid over the top of the photo, see-through so the build stays in view while they move.
+ * Touches on the panel stay on it: the photo underneath doesn't slide the build.
+ */
+@Composable
+internal fun OverlayPanel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().padding(8.dp)
+            .background(Color.White.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .pointerInput(Unit) { } // takes the touch, so the photo below doesn't get it
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        content = content,
+    )
+}
+
+@Composable
+internal fun OverlaySlider(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit, onDone: () -> Unit = {},
+) = Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(34.dp)) {
+    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, modifier = Modifier.width(104.dp))
+    Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, valueRange = range, modifier = Modifier.weight(1f))
 }
 
 private val AXIS_COLORS = listOf(Color(0xFFE5484D), Color(0xFF3E8ED0), Color(0xFF46A758))
@@ -501,7 +526,7 @@ private fun placementWarnings(sheet: PhotoSheet, quad: List<P2>, pose: CameraPos
  * wall's perspective; with a line it's simply scaled. Drag to move it.)
  */
 @Composable
-private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitmap, onAnchor: (P2) -> Unit) {
+private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitmap, toolbar: @Composable RowScope.() -> Unit, onAnchor: (P2) -> Unit) {
     val ref = sheet.ref ?: return
     val toPlane = remember(ref) { PhotoMath.imageToPlane(ref) }
     val toImage = remember(toPlane) { toPlane?.inverse() }
@@ -530,11 +555,14 @@ private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitm
         return P2(anchor.x + (x / k).toFloat(), anchor.y - (y / k).toFloat())
     }
 
+    var adjusting by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AdjustToggle(adjusting, { adjusting = it }, toolbar)
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, Line)) {
+          Box(Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds()) {
             var boxSize by remember { mutableStateOf(IntSize.Zero) }
             Box(
-                Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds()
+                Modifier.fillMaxSize()
                     .onSizeChanged { boxSize = it }
                     .pointerInput(sheet.id) {
                         detectDragGestures(onDragEnd = { onAnchor(anchor) }) { change, drag ->
@@ -568,10 +596,10 @@ private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitm
                     drawCircle(Color(0xFFE8A33D), 6f * density, a, style = Stroke(2f * density))
                 }
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("See-through", style = MaterialTheme.typography.bodySmall)
-            Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.25f..1f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            if (adjusting) OverlayPanel(Modifier.align(Alignment.TopCenter)) {
+                OverlaySlider("See-through", opacity, 0.25f..1f, onChange = { opacity = it })
+            }
+          }
         }
         Text(
             if (toImage != null) "Drawn to scale on the surface of your reference rectangle (\"${ref.name}\"). Drag to move it; the dot is its bottom-centre."

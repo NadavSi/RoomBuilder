@@ -129,6 +129,26 @@ data class PhotoSheet(
     val refFound: Boolean = false,
     /** The user's rough freehand drawing of the build they want, strokes in photo pixels. */
     val sketch: List<List<P2>> = emptyList(),
+    /** Things brushed out of the photo (furniture, clutter), filled from what's around them. */
+    val erase: List<EraseStroke> = emptyList(),
+)
+
+/** One brush stroke over something to remove from a photo: points and brush radius in photo pixels. */
+data class EraseStroke(val pts: List<P2>, val radius: Float)
+
+/**
+ * The room the build is shown in, in the 3D room view. Coordinates are those of the main photo's
+ * reference rectangle (its plane is the back wall): [centerMm] is where the room's middle falls
+ * along the wall. Sizes in mm.
+ */
+data class RoomSettings(
+    val photoId: String,
+    val widthMm: Double,
+    val heightMm: Double,
+    val depthMm: Double,
+    val centerMm: Double,
+    /** Other photos that show the same reference rectangle, untouched, so they share its coordinates. */
+    val extraPhotoIds: List<String> = emptyList(),
 )
 
 data class Project(
@@ -145,6 +165,8 @@ data class Project(
     val photos: List<PhotoSheet> = emptyList(),
     /** Changes asked of the current plan, oldest first; cleared when the plan is made afresh. */
     val changes: List<String> = emptyList(),
+    /** The 3D room view's room, once the user has set it up; null until then. */
+    val room: RoomSettings? = null,
 )
 
 // ---------------- JSON ----------------
@@ -161,6 +183,13 @@ object Json {
         if (p.changes.isNotEmpty()) put("changes", JSONArray(p.changes))
         p.plan?.let { put("plan", plan(it)) }
         put("photos", JSONArray().apply { p.photos.forEach { put(photo(it)) } })
+        p.room?.let { r ->
+            put("room", JSONObject().apply {
+                put("photoId", r.photoId); put("widthMm", r.widthMm); put("heightMm", r.heightMm)
+                put("depthMm", r.depthMm); put("centerMm", r.centerMm)
+                if (r.extraPhotoIds.isNotEmpty()) put("extraPhotoIds", JSONArray(r.extraPhotoIds))
+            })
+        }
     }
 
     fun project(o: JSONObject): Project = Project(
@@ -176,6 +205,15 @@ object Json {
         changes = o.optJSONArray("changes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         plan = o.optJSONObject("plan")?.let { plan(it) },
         photos = o.optJSONArray("photos").objects().mapNotNull { runCatching { photo(it) }.getOrNull() },
+        room = o.optJSONObject("room")?.let { r ->
+            runCatching {
+                RoomSettings(
+                    photoId = r.getString("photoId"), widthMm = r.getDouble("widthMm"), heightMm = r.getDouble("heightMm"),
+                    depthMm = r.getDouble("depthMm"), centerMm = r.getDouble("centerMm"),
+                    extraPhotoIds = r.optJSONArray("extraPhotoIds").strings(),
+                )
+            }.getOrNull()
+        },
     )
 
     fun measurement(m: Measurement) = JSONObject().apply {
@@ -282,6 +320,14 @@ object Json {
         if (s.sketch.isNotEmpty()) put("sketch", JSONArray().apply {
             s.sketch.forEach { st -> put(JSONArray().apply { st.forEach { put(Math.round(it.x * 10) / 10.0); put(Math.round(it.y * 10) / 10.0) } }) }
         })
+        if (s.erase.isNotEmpty()) put("erase", JSONArray().apply {
+            s.erase.forEach { st ->
+                put(JSONObject().apply {
+                    put("r", Math.round(st.radius * 10) / 10.0)
+                    put("pts", JSONArray().apply { st.pts.forEach { put(Math.round(it.x * 10) / 10.0); put(Math.round(it.y * 10) / 10.0) } })
+                })
+            }
+        })
     }
 
     fun photo(o: JSONObject) = PhotoSheet(
@@ -317,6 +363,11 @@ object Json {
             if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
                 a.optJSONArray(i)?.let { st -> (0 until st.length() / 2).map { P2(st.getDouble(2 * it).toFloat(), st.getDouble(2 * it + 1).toFloat()) } }
             }.filter { it.size >= 2 }
+        },
+        erase = o.optJSONArray("erase").objects().mapNotNull { e ->
+            val a = e.optJSONArray("pts") ?: return@mapNotNull null
+            val pts = (0 until a.length() / 2).map { P2(a.getDouble(2 * it).toFloat(), a.getDouble(2 * it + 1).toFloat()) }
+            if (pts.isEmpty()) null else EraseStroke(pts, e.optDouble("r", 20.0).toFloat())
         },
     )
 }

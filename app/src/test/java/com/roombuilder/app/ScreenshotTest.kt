@@ -99,6 +99,27 @@ class ScreenshotTest {
     }
     @Test fun model() { app(Screen.Editor, ProjectTab.MODEL); shot("08-3d") }
     @Test fun inPhoto() { vm.showInPhoto = true; app(Screen.Editor, ProjectTab.MODEL); shot("09-in-photo") }
+    @Test fun room3d() {
+        app(Screen.Editor, ProjectTab.MODEL)
+        compose.onNodeWithText("3D room").performClick()
+        shot("09c-3d-room")
+        compose.onNodeWithText("Adjust").performClick()
+        shot("09d-3d-room-adjust")
+    }
+    @Test fun inPhotoAdjust() {
+        vm.showInPhoto = true; app(Screen.Editor, ProjectTab.MODEL)
+        compose.onNodeWithText("Adjust").performClick()
+        shot("09e-in-photo-adjust")
+    }
+    @Test fun eraseObjects() {
+        val ph = vm.project.photos.first()
+        // the socket on the right wall, brushed out
+        val sock = CAM.pixel(599.0, 335.0, 435.0)
+        vm.setErase(ph.id, listOf(com.roombuilder.app.model.EraseStroke(listOf(P2(sock.x - 20, sock.y), P2(sock.x + 20, sock.y)), 45f)))
+        vm.showInPhoto = true; app(Screen.Editor, ProjectTab.MODEL)
+        compose.onNodeWithText("Erase objects").performClick()
+        shot("09f-erase")
+    }
     @Test fun blueprint() { app(Screen.Editor, ProjectTab.BLUEPRINT); shot("10-blueprint") }
     @Test fun materials() { vm.buildSection = 0; app(Screen.Editor, ProjectTab.BUILD); shot("11-build-materials") }
     @Test fun cuts() { vm.buildSection = 1; app(Screen.Editor, ProjectTab.BUILD); shot("12-build-cuts") }

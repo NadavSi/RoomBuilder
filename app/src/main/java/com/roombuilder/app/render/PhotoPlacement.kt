@@ -174,5 +174,22 @@ class PhotoPlacement(
 
         /** A phone is usually held at about this height, which gives a first guess at the floor. */
         const val CAMERA_HEIGHT_MM = 1400.0
+
+        /**
+         * Where the build stands before the user moves it, photo pixels: on a floor, the middle of
+         * the reference; on a wall, below it where the floor would be if the phone was held at
+         * [CAMERA_HEIGHT_MM].
+         */
+        fun defaultAnchor(sheet: com.roombuilder.app.model.PhotoSheet, toPlane: com.roombuilder.app.engine.Homography,
+                          toImage: com.roombuilder.app.engine.Homography, pose: CameraPose): P2 {
+            val ref = sheet.ref!!
+            val q = com.roombuilder.app.engine.PhotoMath.orderQuad(ref.pts)
+            val c = P2(q.sumOf { it.x.toDouble() }.toFloat() / 4, q.sumOf { it.y.toDouble() }.toFloat() / 4)
+            if (ref.surface == Surface.FLOOR) return c
+            val (u, _) = toPlane.map(c.x.toDouble(), c.y.toDouble())
+            val (ix, iy) = toImage.map(u, pose.eye[1] + CAMERA_HEIGHT_MM)
+            return if (ix.isFinite() && iy.isFinite() && ix in 0.0..sheet.w.toDouble() && iy in 0.0..sheet.h.toDouble()) P2(ix.toFloat(), iy.toFloat())
+            else P2(c.x, sheet.h * 0.92f)
+        }
     }
 }
