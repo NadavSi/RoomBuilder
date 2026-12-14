@@ -8,6 +8,8 @@ import android.graphics.RectF
 import com.roombuilder.app.model.Box3
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.Part
+import com.roombuilder.app.model.MaterialSettings
+import com.roombuilder.app.model.WoodUse
 import com.roombuilder.app.model.Stock
 import kotlin.math.cos
 import kotlin.math.max
@@ -43,9 +45,19 @@ fun List<PlacedBox>.bounds(): Bounds? {
     )
 }
 
-/** Base colour for a part, by what it's made of. */
+/** The woods the 3D views colour parts by; the app keeps it in step with its settings. */
+object PartColors {
+    @Volatile var materials = MaterialSettings()
+}
+
+/** Base colour for a part: its wood's, if it's one of yours, else a guess from the material's name. */
 fun partColor(p: Part): Int {
     val m = p.material.lowercase(); val n = p.name.lowercase()
+    PartColors.materials.find(p.material, p.thicknessMm, p.stock)?.let { wood ->
+        // doors in the same wood as the carcass are a shade lighter, so they read as doors
+        val door = ("door" in n || "drawer front" in n) && wood.id == PartColors.materials.wood(WoodUse.BOARDS).id
+        return if (door) lighten(wood.color, 0.25f) else wood.color
+    }
     return when {
         p.stock == Stock.TIMBER -> Color.rgb(192, 138, 82)
         "door" in n || "drawer front" in n -> Color.rgb(230, 196, 146)
@@ -305,3 +317,8 @@ object Scene {
         (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt(),
     )
 }
+
+private fun lighten(c: Int, k: Float): Int = Color.rgb(
+    (Color.red(c) + (255 - Color.red(c)) * k).toInt(), (Color.green(c) + (255 - Color.green(c)) * k).toInt(),
+    (Color.blue(c) + (255 - Color.blue(c)) * k).toInt(),
+)

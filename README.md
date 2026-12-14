@@ -50,7 +50,10 @@ Units (mm / cm / m) are in Settings; sizes are shown and typed in that unit, and
 
 - **In your photo** draws the build into the photo. Tap **Adjust** above the photo for the see-through, turn, tilt and lean sliders; they sit over the photo so you can watch the build while you move them.
 - **3D room** needs a photo with a scale rectangle on a wall. The room starts as wide as the photo shows the wall and deep enough to reach where you stood; set its width, height, depth and position under **Adjust**. Each surface is straightened out of the photo that shows most of it, and the rest of it is grown from that part (floorboards carry on, a plain wall stays plain). A photo tilted down a little shows more floor to grow from. Other photos taken with the same scale sheet in the same place can be ticked under **Adjust**; a wall another photo shows better is taken from that one.
+- The room is built in the background on the phone. You can leave the app while it builds; when it's done you get a notification ("Your 3D room is ready"), and tapping it opens the project on its 3D room. The app asks to send notifications the first time it builds a room. A room once built opens straight away next time; it's rebuilt only when the room size, the photos used or the erasing change.
 - **Erase objects**: brush over anything in the way (a sofa, boxes, a radiator) and turn on **Show result** to check the fill. It works best on plain walls and floors. In the photo view the gap is filled in; in the 3D room the erased part is left out and the surface grown over it.
+
+**Woods** (side menu): the woods and boards you build with: name, sheet or timber, thickness, sheet size or stock length, and the colour it's drawn in. Choose which one is used for main boards, backs, doors and fronts, worktops and wall shelves, and timber; the templates follow that, and Claude chooses from the whole list, mixing them where it suits the piece. Each wood is cut from its own sheet size, so the cut layouts and the shopping list are per wood. To change one part (say, walnut shelves in a plywood bookcase), tap its wood under **Build → Materials**; only woods of the same thickness are offered there, since another thickness changes the part sizes: for that, set the wood on the Woods page and remake the plan.
 
 ## Notes and limits
 
@@ -77,4 +80,6 @@ Units (mm / cm / m) are in Settings; sizes are shown and typed in that unit, and
 | `engine/ClaudePlanner.kt` | Claude Messages API call with a forced `submit_plan` tool for structured output |
 | `engine/CutOptimizer.kt` | Guillotine sheet packing (multi-heuristic) and 1-D timber packing |
 | `export/Exporter.kt` | PDF (A4, with sheet diagrams) and plain-text export |
+| `work/RoomBuilds.kt` | The 3D room's background build (WorkManager), its saved textures, and the "ready" notification |
+| `ui/WoodsScreen.kt` | The woods list and which wood each job uses (`Wood`, `WoodUse`, `MaterialSettings` in `model/`) |
 | `ui/` | Jetpack Compose screens |

@@ -54,6 +54,11 @@ class ScreenshotTest {
         // ARCore's install service isn't here; a bind to it crashes on the looper
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .declareActionUnbindable("com.google.android.play.core.install.BIND_INSTALL_SERVICE")
+        // the 3D room is built as a WorkManager job
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(
+            ApplicationProvider.getApplicationContext<Application>(),
+            androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build(),
+        )
         vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         sampleProject(vm)
     }
@@ -176,6 +181,14 @@ class ScreenshotTest {
         shot("15-photo-set-scale")
     }
     @Test fun settings() { app(Screen.Settings); shot("16-settings") }
+    @Test fun woods() { app(Screen.Woods); shot("17-woods") }
+    @Test fun woodsMixed() {
+        // walnut shelves in the plywood bookcase: the cut list, cuts and 3D show both
+        val walnut = vm.materials.woods.first { it.id == "walnutply18" }
+        vm.setPartWood(vm.project.plan!!.parts.indexOfFirst { it.name == "Shelf" }, walnut)
+        vm.buildSection = 0; app(Screen.Editor, ProjectTab.BUILD); shot("18-materials-woods")
+        vm.tab = ProjectTab.MODEL; shot("19-3d-woods")
+    }
 
     @Test fun samplePhotoMeasuresTheRoom() {
         val m = vm.project.measurements.associate { it.label to it.mm }

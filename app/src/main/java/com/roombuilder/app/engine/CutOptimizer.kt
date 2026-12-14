@@ -59,8 +59,6 @@ object CutOptimizer {
     fun optimize(parts: List<Part>, s: MaterialSettings): CutPlan {
         val problems = mutableListOf<String>()
         val kerf = s.kerfMm
-        val usableL = s.sheetLengthMm - 2 * s.edgeTrimMm
-        val usableW = s.sheetWidthMm - 2 * s.edgeTrimMm
 
         // ---- sheets: guillotine packing, one group per material+thickness ----
         val sheetLayouts = mutableListOf<SheetLayout>()
@@ -68,6 +66,10 @@ object CutOptimizer {
             .filter { it.value.stock == Stock.SHEET }
             .groupBy { it.value.material to it.value.thicknessMm }
             .forEach { (key, group) ->
+                // each wood comes in its own sheet size
+                val (sheetL, sheetW) = s.sheetFor(key.first, key.second)
+                val usableL = sheetL - 2 * s.edgeTrimMm
+                val usableW = sheetW - 2 * s.edgeTrimMm
                 val pieces = group.flatMap { (idx, p) ->
                     // normalise so l >= w unless grain-locked (then length must follow sheet length)
                     val l = if (p.grainLocked) p.lengthMm else maxOf(p.lengthMm, p.widthMm)
@@ -79,7 +81,7 @@ object CutOptimizer {
                     val fitsRotated = !pc.locked && pc.w <= usableL && pc.l <= usableW
                     if (!fitsUpright && !fitsRotated) {
                         problems += "P${pc.partIndex + 1} ${pc.name} (${pc.l.mm()}×${pc.w.mm()}) is bigger than a " +
-                            "${s.sheetLengthMm.mm()}×${s.sheetWidthMm.mm()} sheet – split it and join, or buy a larger sheet."
+                            "${sheetL.mm()}×${sheetW.mm()} ${key.first} sheet – split it and join, or buy a larger sheet."
                     }
                     fitsUpright || fitsRotated
                 }
@@ -92,8 +94,8 @@ object CutOptimizer {
                     sheetLayouts += SheetLayout(
                         material = sh.material,
                         thicknessMm = sh.thickness,
-                        sheetLengthMm = s.sheetLengthMm,
-                        sheetWidthMm = s.sheetWidthMm,
+                        sheetLengthMm = sheetL,
+                        sheetWidthMm = sheetW,
                         // shift by edge trim so drawings show true sheet coordinates
                         placements = sh.placed.map { it.copy(x = it.x + s.edgeTrimMm, y = it.y + s.edgeTrimMm) },
                     )
@@ -106,14 +108,15 @@ object CutOptimizer {
             .filter { it.value.stock == Stock.TIMBER }
             .groupBy { "${it.value.material} ${it.value.widthMm.mm()}×${it.value.thicknessMm.mm()}" }
             .forEach { (material, group) ->
+                val stockL = s.timberLengthFor(group.first().value.material)
                 val cuts = group.flatMap { (idx, p) -> List(p.qty.coerceAtLeast(0)) { TimberCut(idx, p.name, p.lengthMm) } }
                     .sortedByDescending { it.lengthMm }
                 val open = mutableListOf<MutableList<TimberCut>>()
                 val remaining = mutableListOf<Double>()
                 for (c in cuts) {
-                    if (c.lengthMm > s.timberStockLengthMm) {
+                    if (c.lengthMm > stockL) {
                         problems += "P${c.partIndex + 1} ${c.name} (${c.lengthMm.mm()} mm) is longer than your " +
-                            "${s.timberStockLengthMm.mm()} mm timber – buy longer lengths."
+                            "${stockL.mm()} mm timber – buy longer lengths."
                         continue
                     }
                     val need = c.lengthMm + kerf
@@ -124,10 +127,10 @@ object CutOptimizer {
                         remaining[i] = remaining[i] - need
                     } else {
                         open += mutableListOf(c)
-                        remaining += s.timberStockLengthMm - need
+                        remaining += stockL - need
                     }
                 }
-                open.forEach { bars += TimberBar(material, s.timberStockLengthMm, it) }
+                open.forEach { bars += TimberBar(material, stockL, it) }
             }
 
         return CutPlan(sheetLayouts, bars, problems.distinct())

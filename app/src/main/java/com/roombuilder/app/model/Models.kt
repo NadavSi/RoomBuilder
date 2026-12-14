@@ -58,19 +58,107 @@ data class BuildPlan(
     val source: String,
 )
 
+/**
+ * One kind of wood or board you can build with, as you'd buy it: e.g. 18 mm oak-veneered MDF in
+ * 2440 × 1220 sheets, or planed pine 45 × 70 in 2400 mm lengths. For timber, [widthMm] × [thicknessMm]
+ * is the section and [lengthMm] the stock length.
+ */
+data class Wood(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val stock: Stock = Stock.SHEET,
+    val thicknessMm: Double,
+    val lengthMm: Double,
+    val widthMm: Double,
+    /** Its colour in the 3D views, ARGB. */
+    val color: Int,
+) {
+    /** "18 mm Oak-veneered MDF" or "Pine timber 45×70". */
+    val label: String get() = if (stock == Stock.TIMBER) "$name ${thicknessMm.mm()}×${widthMm.mm()}" else "${thicknessMm.mm()} mm $name"
+    /** "2440 × 1220 sheets" or "2400 lengths", in mm. */
+    val sizeText: String get() = if (stock == Stock.TIMBER) "${lengthMm.mm()} mm lengths" else "${lengthMm.mm()} × ${widthMm.mm()} sheets"
+
+    fun matches(material: String, thickness: Double, kind: Stock) =
+        stock == kind && name.equals(material.trim(), ignoreCase = true) && (kind == Stock.TIMBER || kotlin.math.abs(thicknessMm - thickness) < 0.6)
+
+    companion object {
+        // colours for the 3D views
+        const val BIRCH = 0xFFDDBB8A.toInt()
+        const val PINE = 0xFFE4C48C.toInt()
+        const val OAK = 0xFFC49A64.toInt()
+        const val WALNUT = 0xFF7A5238.toInt()
+        const val CHERRY = 0xFFA5603E.toInt()
+        const val MDF = 0xFFCDBAA0.toInt()
+        const val WHITE = 0xFFECEAE4.toInt()
+        const val GREY = 0xFF9A9893.toInt()
+        const val BLACK = 0xFF3A3835.toInt()
+        val COLORS = listOf(BIRCH, PINE, OAK, CHERRY, WALNUT, MDF, WHITE, GREY, BLACK)
+
+        val DEFAULTS = listOf(
+            Wood("ply18", "Plywood", Stock.SHEET, 18.0, 2440.0, 1220.0, BIRCH),
+            Wood("mdf6", "MDF", Stock.SHEET, 6.0, 2440.0, 1220.0, MDF),
+            Wood("oakmdf18", "Oak-veneered MDF", Stock.SHEET, 18.0, 2440.0, 1220.0, OAK),
+            Wood("walnutply18", "Walnut-veneered plywood", Stock.SHEET, 18.0, 2440.0, 1220.0, WALNUT),
+            Wood("melamine18", "White melamine chipboard", Stock.SHEET, 18.0, 2800.0, 2070.0, WHITE),
+            Wood("pineboard18", "Pine furniture board", Stock.SHEET, 18.0, 2400.0, 600.0, PINE),
+            Wood("oaktop27", "Solid oak worktop", Stock.SHEET, 27.0, 3000.0, 620.0, OAK),
+            Wood("pine45x70", "Pine timber", Stock.TIMBER, 45.0, 2400.0, 70.0, PINE),
+        )
+        val DEFAULT_USES = mapOf(
+            WoodUse.BOARDS to "ply18", WoodUse.BACKS to "mdf6", WoodUse.FRONTS to "ply18",
+            WoodUse.TOPS to "ply18", WoodUse.TIMBER to "pine45x70",
+        )
+    }
+}
+
+/** What a wood is used for in the templates' builds; Claude gets the whole list to choose from. */
+enum class WoodUse(val label: String, val detail: String, val stock: Stock) {
+    BOARDS("Main boards", "sides, tops, bottoms, dividers and shelves of cabinets", Stock.SHEET),
+    BACKS("Backs", "back panels", Stock.SHEET),
+    FRONTS("Doors and fronts", "doors and drawer fronts", Stock.SHEET),
+    TOPS("Worktops and wall shelves", "desk and bench tops, floating shelves", Stock.SHEET),
+    TIMBER("Timber", "frames and legs", Stock.TIMBER),
+}
+
 data class MaterialSettings(
-    val sheetLengthMm: Double = 2440.0,
-    val sheetWidthMm: Double = 1220.0,
-    val carcassThicknessMm: Double = 18.0,
-    val carcassMaterial: String = "Plywood",
-    val backThicknessMm: Double = 6.0,
-    val backMaterial: String = "MDF",
+    /** Your woods and boards, to build with. */
+    val woods: List<Wood> = Wood.DEFAULTS,
+    /** Which wood each use takes, by id. */
+    val uses: Map<WoodUse, String> = Wood.DEFAULT_USES,
     val kerfMm: Double = 3.0,
     val edgeTrimMm: Double = 5.0,
-    val timberStockLengthMm: Double = 2400.0,
-    val timberSection: String = "45x70",
     val fitClearanceMm: Double = 10.0,
-)
+) {
+    /** The wood for [u]: the one chosen, else the first of the right kind, never nothing. */
+    fun wood(u: WoodUse): Wood =
+        woods.firstOrNull { it.id == uses[u] && it.stock == u.stock }
+            ?: woods.firstOrNull { it.stock == u.stock }
+            ?: Wood.DEFAULTS.first { it.id == Wood.DEFAULT_USES[u] }
+
+    /** The wood a part is made of, if it's one of yours. */
+    fun find(material: String, thicknessMm: Double, stock: Stock): Wood? =
+        woods.firstOrNull { it.matches(material, thicknessMm, stock) }
+            ?: if (stock == Stock.TIMBER) null else woods.firstOrNull { it.stock == stock && it.name.equals(material.trim(), ignoreCase = true) }
+
+    /** Sheet size for a part's material: its own if it's in the list, else the main boards'. */
+    fun sheetFor(material: String, thicknessMm: Double): Pair<Double, Double> =
+        (find(material, thicknessMm, Stock.SHEET) ?: wood(WoodUse.BOARDS)).let { it.lengthMm to it.widthMm }
+
+    fun timberLengthFor(material: String): Double =
+        (woods.firstOrNull { it.stock == Stock.TIMBER && it.name.equals(material.trim(), ignoreCase = true) } ?: wood(WoodUse.TIMBER)).lengthMm
+
+    // the main boards, backs and timber, as the templates and planners use them
+    val carcassMaterial get() = wood(WoodUse.BOARDS).name
+    val carcassThicknessMm get() = wood(WoodUse.BOARDS).thicknessMm
+    val sheetLengthMm get() = wood(WoodUse.BOARDS).lengthMm
+    val sheetWidthMm get() = wood(WoodUse.BOARDS).widthMm
+    val backMaterial get() = wood(WoodUse.BACKS).name
+    val backThicknessMm get() = wood(WoodUse.BACKS).thicknessMm
+    val timberMaterial get() = wood(WoodUse.TIMBER).name
+    val timberStockLengthMm get() = wood(WoodUse.TIMBER).lengthMm
+    /** "45x70": thickness × width. */
+    val timberSection get() = wood(WoodUse.TIMBER).let { "${it.thicknessMm.mm()}x${it.widthMm.mm()}" }
+}
 
 // ---------------- Photos ----------------
 
@@ -370,6 +458,24 @@ object Json {
             if (pts.isEmpty()) null else EraseStroke(pts, e.optDouble("r", 20.0).toFloat())
         },
     )
+}
+
+object WoodJson {
+    fun wood(w: Wood) = JSONObject().apply {
+        put("id", w.id); put("name", w.name); put("stock", w.stock.name); put("t", w.thicknessMm)
+        put("l", w.lengthMm); put("w", w.widthMm); put("color", w.color)
+    }
+    fun wood(o: JSONObject) = Wood(
+        id = o.optString("id", UUID.randomUUID().toString()), name = o.optString("name", "Wood"),
+        stock = runCatching { Stock.valueOf(o.optString("stock")) }.getOrDefault(Stock.SHEET),
+        thicknessMm = o.optDouble("t", 18.0), lengthMm = o.optDouble("l", 2440.0), widthMm = o.optDouble("w", 1220.0),
+        color = o.optInt("color", Wood.BIRCH),
+    )
+    fun woods(ws: List<Wood>) = JSONArray().apply { ws.forEach { put(wood(it)) } }
+    fun woods(a: JSONArray?) = a.objects().map { wood(it) }
+    fun uses(u: Map<WoodUse, String>) = JSONObject().apply { u.forEach { (k, v) -> put(k.name, v) } }
+    fun uses(o: JSONObject?): Map<WoodUse, String> =
+        if (o == null) emptyMap() else WoodUse.entries.mapNotNull { u -> o.optString(u.name).ifEmpty { null }?.let { u to it } }.toMap()
 }
 
 fun JSONArray?.objects(): List<JSONObject> =

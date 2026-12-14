@@ -43,6 +43,7 @@ sealed class Screen {
     data class Photo(val id: String) : Screen()
     data object Settings : Screen()
     data object Ideas : Screen()
+    data object Woods : Screen()
 }
 
 /** The project screen's tabs. */
@@ -91,7 +92,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dirty = true
     }
 
-    init { Units.unit = settings.unit }
+    init {
+        Units.unit = settings.unit
+        com.roombuilder.app.render.PartColors.materials = materials
+    }
+
+    /** The woods (and cutting numbers) changed: keep them, and re-lay the cuts for the new sheet sizes. */
+    fun saveMaterials(m: MaterialSettings) {
+        settings.materials = m
+        materials = m
+        com.roombuilder.app.render.PartColors.materials = m
+        project.plan?.let { cutPlan = CutOptimizer.optimize(it.parts, m) }
+    }
+
+    /** One part made of another of your woods (same thickness, so its sizes still hold). */
+    fun setPartWood(index: Int, wood: com.roombuilder.app.model.Wood) {
+        val plan = project.plan ?: return
+        val pt = plan.parts.getOrNull(index) ?: return
+        val parts = plan.parts.toMutableList().also { it[index] = pt.copy(material = wood.name) }
+        update { it.copy(plan = plan.copy(parts = parts)) }
+        cutPlan = CutOptimizer.optimize(parts, materials)
+        save()
+    }
 
     fun newProject() {
         project = Project(name = "Project ${projects.size + 1}")
@@ -148,6 +170,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var buildSection by mutableStateOf(0)
     /** Whether the 3D tab opens on the photo view (it remembers the choice per project after that). */
     var showInPhoto by mutableStateOf(false)
+    /** The 3D tab view to switch to once (2 = the 3D room), e.g. after tapping "your 3D room is ready". */
+    var openModelMode by mutableStateOf<Int?>(null)
+
+    /** Opens a project straight on its 3D room. */
+    fun openRoom(projectId: String) {
+        saveIfDirty()
+        val p = if (project.id == projectId) project else store.list().firstOrNull { it.id == projectId } ?: return
+        if (p.plan == null) return
+        if (project.id != projectId) open(p)
+        screen = Screen.Editor
+        tab = ProjectTab.MODEL
+        openModelMode = 2
+    }
+
+    /** Whether we've asked to send notifications (asked once, the first time a room is built). */
+    var askedNotify: Boolean
+        get() = settings.askedNotify
+        set(v) { settings.askedNotify = v }
 
     companion object {
         /** Cleaned photos and room textures are this many pixels on their long side, at most. */
@@ -176,11 +216,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSettings(apiKey: String, model: String, m: MaterialSettings, unit: LengthUnit) {
         settings.apiKey = apiKey
         settings.model = model
-        settings.materials = m
         settings.unit = unit
         Units.unit = unit
-        materials = m
-        project.plan?.let { cutPlan = CutOptimizer.optimize(it.parts, m) }
+        saveMaterials(m)
     }
 
     // ---------------- photos ----------------

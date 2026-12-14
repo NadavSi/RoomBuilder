@@ -5,6 +5,10 @@ import com.roombuilder.app.model.Json
 import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
 import com.roombuilder.app.model.Project
+import com.roombuilder.app.model.Stock
+import com.roombuilder.app.model.Wood
+import com.roombuilder.app.model.WoodJson
+import com.roombuilder.app.model.WoodUse
 import org.json.JSONObject
 import java.io.File
 
@@ -48,6 +52,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("athenaName", "") ?: ""
         set(v) = prefs.edit().putString("athenaName", v).apply()
 
+    var askedNotify: Boolean
+        get() = prefs.getBoolean("askedNotify", false)
+        set(v) = prefs.edit().putBoolean("askedNotify", v).apply()
+
     var model: String
         get() = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(v) = prefs.edit().putString("model", v.trim().ifEmpty { DEFAULT_MODEL }).apply()
@@ -67,33 +75,47 @@ class SettingsStore(context: Context) {
         get() {
             val d = MaterialSettings()
             fun f(k: String, def: Double) = prefs.getFloat(k, def.toFloat()).toDouble()
+            val saved = prefs.getString("woods", null)?.let { j -> runCatching { WoodJson.woods(org.json.JSONArray(j)) }.getOrNull() }
+            val (woods, uses) = if (saved != null && saved.isNotEmpty()) {
+                saved to (prefs.getString("woodUses", null)?.let { runCatching { WoodJson.uses(JSONObject(it)) }.getOrNull() } ?: Wood.DEFAULT_USES)
+            } else migrated()
             return MaterialSettings(
-                sheetLengthMm = f("sheetL", d.sheetLengthMm),
-                sheetWidthMm = f("sheetW", d.sheetWidthMm),
-                carcassThicknessMm = f("carcT", d.carcassThicknessMm),
-                carcassMaterial = prefs.getString("carcM", d.carcassMaterial) ?: d.carcassMaterial,
-                backThicknessMm = f("backT", d.backThicknessMm),
-                backMaterial = prefs.getString("backM", d.backMaterial) ?: d.backMaterial,
-                kerfMm = f("kerf", d.kerfMm),
-                edgeTrimMm = f("trim", d.edgeTrimMm),
-                timberStockLengthMm = f("timberL", d.timberStockLengthMm),
-                timberSection = prefs.getString("timberS", d.timberSection) ?: d.timberSection,
-                fitClearanceMm = f("clear", d.fitClearanceMm),
+                woods = woods, uses = Wood.DEFAULT_USES + uses,
+                kerfMm = f("kerf", d.kerfMm), edgeTrimMm = f("trim", d.edgeTrimMm), fitClearanceMm = f("clear", d.fitClearanceMm),
             )
         }
         set(m) = prefs.edit()
-            .putFloat("sheetL", m.sheetLengthMm.toFloat())
-            .putFloat("sheetW", m.sheetWidthMm.toFloat())
-            .putFloat("carcT", m.carcassThicknessMm.toFloat())
-            .putString("carcM", m.carcassMaterial)
-            .putFloat("backT", m.backThicknessMm.toFloat())
-            .putString("backM", m.backMaterial)
+            .putString("woods", WoodJson.woods(m.woods).toString())
+            .putString("woodUses", WoodJson.uses(m.uses).toString())
             .putFloat("kerf", m.kerfMm.toFloat())
             .putFloat("trim", m.edgeTrimMm.toFloat())
-            .putFloat("timberL", m.timberStockLengthMm.toFloat())
-            .putString("timberS", m.timberSection)
             .putFloat("clear", m.fitClearanceMm.toFloat())
             .apply()
+
+    /** Before the wood list: one board, one back and one timber were set. They join the list and keep their jobs. */
+    private fun migrated(): Pair<List<Wood>, Map<WoodUse, String>> {
+        if (!prefs.contains("carcM") && !prefs.contains("timberS")) return Wood.DEFAULTS to Wood.DEFAULT_USES
+        fun f(k: String, def: Double) = prefs.getFloat(k, def.toFloat()).toDouble()
+        val sheetL = f("sheetL", 2440.0); val sheetW = f("sheetW", 1220.0)
+        val woods = Wood.DEFAULTS.toMutableList()
+        val uses = Wood.DEFAULT_USES.toMutableMap()
+        fun keep(use: WoodUse, w: Wood) {
+            val same = woods.firstOrNull { it.stock == w.stock && it.name.equals(w.name, true) && it.thicknessMm == w.thicknessMm &&
+                it.lengthMm == w.lengthMm && it.widthMm == w.widthMm }
+            val id = same?.id ?: w.id.also { woods += w }
+            uses[use] = id
+        }
+        val board = Wood(name = prefs.getString("carcM", "Plywood") ?: "Plywood", thicknessMm = f("carcT", 18.0),
+            lengthMm = sheetL, widthMm = sheetW, color = Wood.BIRCH)
+        keep(WoodUse.BOARDS, board); keep(WoodUse.FRONTS, board); keep(WoodUse.TOPS, board)
+        keep(WoodUse.BACKS, Wood(name = prefs.getString("backM", "MDF") ?: "MDF", thicknessMm = f("backT", 6.0),
+            lengthMm = sheetL, widthMm = sheetW, color = Wood.MDF))
+        val sec = Regex("""\d+(\.\d+)?""").findAll(prefs.getString("timberS", "45x70") ?: "45x70").map { it.value.toDouble() }.toList()
+        val (thin, wide) = if (sec.size >= 2) minOf(sec[0], sec[1]) to maxOf(sec[0], sec[1]) else 45.0 to 70.0
+        keep(WoodUse.TIMBER, Wood(name = "Pine timber", stock = Stock.TIMBER, thicknessMm = thin, widthMm = wide,
+            lengthMm = f("timberL", 2400.0), color = Wood.PINE))
+        return woods to uses
+    }
 
     companion object {
         const val DEFAULT_MODEL = "claude-sonnet-5-5"

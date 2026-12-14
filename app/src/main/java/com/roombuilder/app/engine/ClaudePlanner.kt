@@ -6,6 +6,8 @@ import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.HardwareItem
 import com.roombuilder.app.model.Part
 import com.roombuilder.app.model.Stock
+import com.roombuilder.app.model.MaterialSettings
+import com.roombuilder.app.model.WoodUse
 import com.roombuilder.app.model.Units
 import com.roombuilder.app.model.mm
 import com.roombuilder.app.model.objects
@@ -51,9 +53,11 @@ class ClaudePlanner(private val apiKey: String, private val model: String) {
             Rules:
             - All numeric fields in mm, rounded to whole mm. Length = the dimension along the grain / longest edge.
             - Account for material thickness in every part (e.g. shelves between sides are width minus 2×thickness).
-            - Default sheet material: ${s.carcassThicknessMm.mm()} mm ${s.carcassMaterial}; backs: ${s.backThicknessMm.mm()} mm ${s.backMaterial};
-              sheets are ${s.sheetLengthMm.mm()}×${s.sheetWidthMm.mm()} mm. Timber stock: ${s.timberSection} mm in ${s.timberStockLengthMm.mm()} mm lengths.
-              Use other materials only if the idea needs them; then name them clearly.
+            - Materials: build from the user's woods below. Put a wood's exact name in "material" and use its thickness.
+              Use a variety where it suits the piece (e.g. a hardwood-veneered or solid top or doors on a plywood carcass)
+              unless the idea asks for one material; the usual choice for each job is given. If the idea names a wood
+              that isn't listed, use it and name it clearly.
+${woodList(s)}
             - stock = "sheet" for panels cut from sheets, "timber" for sawn/planed lengths (for timber, width_mm and
               thickness_mm are the section).
             - No part may exceed one sheet; split big panels and say where the joint goes.
@@ -228,6 +232,12 @@ class ClaudePlanner(private val apiKey: String, private val model: String) {
         put("hardware", JSONArray().apply { p.hardware.forEach { h -> put(JSONObject().put("name", h.name).put("qty", h.qty).put("spec", h.spec)) } })
         put("steps", JSONArray(p.steps))
         put("warnings", JSONArray(p.warnings))
+    }
+
+    /** The user's woods for the prompt, each with what it's usually used for. */
+    internal fun woodList(s: MaterialSettings): String = s.woods.joinToString("\n") { w ->
+        val jobs = WoodUse.entries.filter { s.wood(it).id == w.id }.joinToString(", ") { it.detail }
+        "              • ${w.label}, ${w.sizeText}" + (if (jobs.isNotEmpty()) " — usual for $jobs" else "")
     }
 
     fun parse(o: JSONObject, req: BuildRequest): BuildPlan {

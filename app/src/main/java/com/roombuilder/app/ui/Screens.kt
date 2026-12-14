@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -70,8 +71,11 @@ import com.roombuilder.app.export.Exporter
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
+import com.roombuilder.app.model.WoodUse
+import com.roombuilder.app.model.Wood
 import com.roombuilder.app.model.Measurement
 import com.roombuilder.app.model.Project
+import com.roombuilder.app.model.Part
 import com.roombuilder.app.model.Stock
 import com.roombuilder.app.model.Units
 import com.roombuilder.app.model.len
@@ -119,7 +123,7 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
     val drawer = rememberDrawerState(if (drawerOpen) DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val screen = vm.screen
-    val topLevel = screen == Screen.Home || screen == Screen.Ideas || screen == Screen.Settings
+    val topLevel = screen == Screen.Home || screen == Screen.Ideas || screen == Screen.Settings || screen == Screen.Woods
     fun go(s: Screen) { vm.saveIfDirty(); vm.screen = s; scope.launch { drawer.close() } }
     val openMenu: () -> Unit = { scope.launch { drawer.open() } }
 
@@ -145,6 +149,11 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
                         selected = screen == Screen.Ideas, onClick = { go(Screen.Ideas) },
                     )
                     NavigationDrawerItem(
+                        label = { Text("Woods") }, icon = { Icon(Icons.Filled.Build, null) },
+                        badge = { Text("${vm.materials.woods.size}") },
+                        selected = screen == Screen.Woods, onClick = { go(Screen.Woods) },
+                    )
+                    NavigationDrawerItem(
                         label = { Text("Settings") }, icon = { Icon(Icons.Filled.Settings, null) },
                         selected = screen == Screen.Settings, onClick = { go(Screen.Settings) },
                     )
@@ -168,6 +177,7 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
                 Screen.Home -> HomeScreen(vm, openMenu)
                 Screen.Ideas -> IdeasScreen(vm, openMenu)
                 Screen.Settings -> SettingsScreen(vm, openMenu)
+                Screen.Woods -> WoodsScreen(vm, openMenu)
                 Screen.Editor -> EditorScreen(vm)
                 is Screen.Photo -> {
                     val sheet = vm.project.photos.firstOrNull { it.id == s.id }
@@ -193,7 +203,7 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
 // ============================ Shared pieces ============================
 
 @Composable
-private fun TopBar(title: String, onMenu: (() -> Unit)? = null, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun TopBar(title: String, onMenu: (() -> Unit)? = null, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -219,7 +229,7 @@ fun Panel(modifier: Modifier = Modifier, padding: Dp = 16.dp, content: @Composab
 }
 
 @Composable
-private fun SectionTitle(text: String, trailing: String? = null) {
+internal fun SectionTitle(text: String, trailing: String? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         trailing?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
@@ -227,7 +237,7 @@ private fun SectionTitle(text: String, trailing: String? = null) {
 }
 
 @Composable
-private fun Hint(text: String, modifier: Modifier = Modifier) =
+internal fun Hint(text: String, modifier: Modifier = Modifier) =
     Text(text, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = modifier)
 
 /**
@@ -829,6 +839,7 @@ private fun ModelTab(vm: AppViewModel, plan: BuildPlan) {
     val placeable = placeables.firstOrNull { it.id == photoId } ?: placeables.firstOrNull()
     // 0 the model on its own, 1 drawn into a photo, 2 standing in a 3D room made from the photos
     var mode by rememberSaveable(vm.project.id) { mutableStateOf(if (vm.showInPhoto) 1 else 0) }
+    LaunchedEffect(vm.openModelMode) { vm.openModelMode?.let { mode = it; vm.openModelMode = null } }
     val modes = buildList {
         add("Model")
         if (placeable != null) add("In your photo")
@@ -917,8 +928,10 @@ private fun BuildTab(vm: AppViewModel, plan: BuildPlan) {
 private fun LazyListScope.materialsSection(vm: AppViewModel, plan: BuildPlan) {
     val m = vm.materials
     vm.cutPlan?.let { c ->
-        val rows = c.sheetCounts.map { (k, n) -> Triple(n, "$k sheet${if (n > 1) "s" else ""}", Units.dims(m.sheetLengthMm, m.sheetWidthMm)) } +
-            c.barCounts.map { (k, n) -> Triple(n, "$k timber", Units.fmt(m.timberStockLengthMm) + " lengths") }
+        // each wood in its own sheet size or stock length
+        val rows = c.sheets.groupBy { "${it.thicknessMm.mm()}mm ${it.material}" }.map { (k, shs) ->
+            Triple(shs.size, "$k sheet${if (shs.size > 1) "s" else ""}", Units.dims(shs[0].sheetLengthMm, shs[0].sheetWidthMm))
+        } + c.bars.groupBy { it.material }.map { (k, bs) -> Triple(bs.size, "$k timber", Units.fmt(bs[0].stockLengthMm) + " lengths") }
         if (rows.isNotEmpty()) {
             item { SectionTitle("To buy") }
             item {
@@ -952,13 +965,48 @@ private fun LazyListScope.materialsSection(vm: AppViewModel, plan: BuildPlan) {
                     Column(Modifier.weight(1f)) {
                         Text("${pt.qty} × ${pt.name}", fontWeight = FontWeight.Medium)
                         Text(
-                            "${Units.dims(pt.lengthMm, pt.widthMm, pt.thicknessMm)} · ${pt.material}" +
+                            Units.dims(pt.lengthMm, pt.widthMm, pt.thicknessMm) +
                                 (if (pt.stock == Stock.TIMBER) " (timber)" else "") + (if (pt.grainLocked) " · grain along length" else ""),
                             style = MaterialTheme.typography.bodySmall, color = Muted,
                         )
+                        PartWood(vm, i, pt)
                         if (pt.notes.isNotBlank()) Text(pt.notes, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * A part's wood, with a menu to change it to another of your woods of the same kind and thickness
+ * (another thickness would change the part's sizes: that needs the plan remade).
+ */
+@Composable
+private fun PartWood(vm: AppViewModel, index: Int, pt: Part) {
+    val m = vm.materials
+    val mine = m.find(pt.material, pt.thicknessMm, pt.stock)
+    val choices = m.woods.filter { it.stock == pt.stock && (pt.stock == Stock.TIMBER || kotlin.math.abs(it.thicknessMm - pt.thicknessMm) < 0.6) }
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                .then(if (choices.size > 1 || (choices.isNotEmpty() && mine == null)) Modifier.clickable { open = true } else Modifier)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Swatch(mine?.color ?: com.roombuilder.app.render.partColor(pt), 14)
+            Text(pt.material, style = MaterialTheme.typography.bodySmall, color = Forest, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 6.dp))
+            if (choices.size > 1 || (choices.isNotEmpty() && mine == null)) Icon(Icons.Filled.ArrowDropDown, "Change wood", tint = Forest, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { w ->
+                DropdownMenuItem(
+                    leadingIcon = { Swatch(w.color, 18) },
+                    text = { Text(w.name + if (w.id == mine?.id) "  ✓" else "") },
+                    onClick = { open = false; vm.setPartWood(index, w) },
+                )
             }
         }
     }
@@ -1040,10 +1088,6 @@ private fun ManualMeasurementDialog(onAdd: (Measurement) -> Unit, onDismiss: () 
 
 // ============================ Settings ============================
 
-private val BOARD_MATERIALS = listOf("Plywood", "MDF", "Melamine chipboard", "Birch plywood", "Pine board", "OSB")
-private val BACK_MATERIALS = listOf("MDF", "Hardboard", "Plywood")
-private val SHEET_SIZES = listOf("2440 × 1220", "2500 × 1250", "2800 × 2070", "3050 × 1220")
-private val TIMBER_SECTIONS = listOf("45x70", "45x95", "35x70", "70x70", "45x45")
 /** Pairing with Athena, so Claude's plans run on the user's Claude subscription. */
 @Composable
 private fun AthenaPanel(vm: AppViewModel) {
@@ -1115,34 +1159,19 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
     var key by remember { mutableStateOf(vm.settings.apiKey) }
     var model by remember { mutableStateOf(vm.settings.model) }
     var unit by remember { mutableStateOf(Units.unit) }
-    var board by remember { mutableStateOf(m0.carcassMaterial) }
-    var boardT by remember { mutableStateOf(m0.carcassThicknessMm.mm()) }
-    var back by remember { mutableStateOf(m0.backMaterial) }
-    var backT by remember { mutableStateOf(m0.backThicknessMm.mm()) }
-    var sheet by remember { mutableStateOf("${m0.sheetLengthMm.mm()} × ${m0.sheetWidthMm.mm()}") }
-    var section by remember { mutableStateOf(m0.timberSection) }
-    var timberL by remember { mutableStateOf(m0.timberStockLengthMm.mm()) }
     var kerf by remember { mutableStateOf(m0.kerfMm.mm()) }
     var trim by remember { mutableStateOf(m0.edgeTrimMm.mm()) }
     var clearance by remember { mutableStateOf(m0.fitClearanceMm.mm()) }
 
     fun num(s: String, def: Double) = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 } ?: def
-    val sheetDims = Regex("""(\d+(?:[.,]\d+)?)\D+(\d+(?:[.,]\d+)?)""").find(sheet)?.destructured
-        ?.let { (a, b) -> num(a, m0.sheetLengthMm) to num(b, m0.sheetWidthMm) }
 
     // saved as you go, a moment after the last change
-    LaunchedEffect(key, model, unit, board, boardT, back, backT, sheet, section, timberL, kerf, trim, clearance) {
+    LaunchedEffect(key, model, unit, kerf, trim, clearance) {
         delay(350)
+        // the woods are kept on their own page; only the cutting numbers are set here
         vm.saveSettings(
             key, model,
-            MaterialSettings(
-                sheetLengthMm = sheetDims?.first ?: m0.sheetLengthMm, sheetWidthMm = sheetDims?.second ?: m0.sheetWidthMm,
-                carcassThicknessMm = num(boardT, m0.carcassThicknessMm), carcassMaterial = board.ifBlank { m0.carcassMaterial },
-                backThicknessMm = num(backT, m0.backThicknessMm), backMaterial = back.ifBlank { m0.backMaterial },
-                kerfMm = num(kerf, m0.kerfMm), edgeTrimMm = num(trim, m0.edgeTrimMm),
-                timberStockLengthMm = num(timberL, m0.timberStockLengthMm), timberSection = section.ifBlank { m0.timberSection },
-                fitClearanceMm = num(clearance, m0.fitClearanceMm),
-            ),
+            vm.materials.copy(kerfMm = num(kerf, m0.kerfMm), edgeTrimMm = num(trim, m0.edgeTrimMm), fitClearanceMm = num(clearance, m0.fitClearanceMm)),
             unit,
         )
     }
@@ -1161,7 +1190,7 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Hint("Sizes are shown and typed in this unit; you can also type one, e.g. \"120cm\". Material sizes below stay in mm.")
+                    Hint("Sizes are shown and typed in this unit; you can also type one, e.g. \"120cm\". Wood and cutting sizes stay in mm.")
                 }
             }
             item { AthenaPanel(vm) }
@@ -1180,31 +1209,19 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
                 }
             }
             item {
-                Panel {
-                    SectionTitle("Boards", "mm")
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ComboField(board, { board = it }, "Board", BOARD_MATERIALS, Modifier.weight(1.6f))
-                        ComboField(boardT, { boardT = it }, "Thick", listOf("12", "15", "18", "25"), Modifier.weight(1f), keyboard = numKeys)
+                Panel(Modifier.clickable { vm.screen = Screen.Woods }) {
+                    SectionTitle("Woods", "${vm.materials.woods.size} in your list")
+                    Spacer(Modifier.height(6.dp))
+                    WoodUse.entries.forEach { u ->
+                        val w = vm.materials.wood(u)
+                        Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Swatch(w.color, 14)
+                            Text("${u.label}: ", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
+                            Text(w.label, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ComboField(back, { back = it }, "Back panel", BACK_MATERIALS, Modifier.weight(1.6f))
-                        ComboField(backT, { backT = it }, "Thick", listOf("3", "6", "9"), Modifier.weight(1f), keyboard = numKeys)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    ComboField(sheet, { sheet = it }, "Sheet size (length × width)", SHEET_SIZES,
-                        supporting = if (sheetDims == null) "Type two numbers, e.g. 2440 × 1220" else null)
-                }
-            }
-            item {
-                Panel {
-                    SectionTitle("Timber", "mm")
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ComboField(section, { section = it }, "Section", TIMBER_SECTIONS, Modifier.weight(1f))
-                        ComboField(timberL, { timberL = it }, "Stock length", listOf("2400", "3000", "3600", "4800"), Modifier.weight(1f), keyboard = numKeys)
-                    }
+                    OutlinedButton(onClick = { vm.screen = Screen.Woods }) { Text("Woods and boards") }
                 }
             }
             item {

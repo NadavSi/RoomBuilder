@@ -1,7 +1,13 @@
 package com.roombuilder.app.ui
 
 import android.graphics.RectF
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalContext
+import com.roombuilder.app.work.RoomBuilds
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -49,14 +55,6 @@ import kotlinx.coroutines.withContext
 import com.roombuilder.app.render.RoomView
 import kotlin.math.roundToInt
 
-/** A photo's pixels for the room's textures, with the erased parts marked. Off the main thread. */
-private fun sourcePixels(bm: android.graphics.Bitmap, s: PhotoSheet): SourcePixels {
-    val w = bm.width; val h = bm.height
-    val px = IntArray(w * h); bm.getPixels(px, 0, w, 0, 0, w, h)
-    val k = w.toFloat() / s.w
-    return SourcePixels(px, w, h, k, if (s.erase.isEmpty()) null else Inpaint.mask(s.erase, w, h, k))
-}
-
 /** Photos the 3D room can be built from: a scale rectangle on a wall, so the camera can be worked out. */
 fun PhotoSheet.canRoom(): Boolean = RoomSetup.frame(this) != null
 
@@ -76,19 +74,32 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
     val built = remember(plan, edit, project.photos) { RoomSetup.scene(project, plan, edit) }
     if (built == null) { Text("This photo's scale rectangle can't place a camera; mark it again."); return }
     val (scene, sheets) = built
-    // one texture per surface, straightened out of the photos and grown to cover it; built in the
-    // background, and rebuilt (after a pause) when the room or the erasing changes
-    val photos = sheets.map { vm.bitmap(it) }
+    // one texture per surface, straightened out of the photos and grown to cover it. Built as a
+    // background job (rebuilt, after a pause, when the room or the erasing changes) that carries on
+    // when the user leaves the app, and sends a notification when it's done; kept for next time.
+    val ctx = LocalContext.current
+    val key = remember(project.id, edit, sheets) { RoomBuilds.key(project.id, edit, sheets) }
+    val builds by RoomBuilds.state.collectAsState()
+    val status = builds[project.id]?.takeIf { it.key == key }
     var textures by remember(main.id) { mutableStateOf<List<SurfaceTexture>?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(scene, sheets.map { it.erase }) {
-        delay(250)
-        busy = true
-        textures = withContext(Dispatchers.Default) {
-            val pix = sheets.mapIndexed { i, s -> photos[i]?.asAndroidBitmap()?.let { sourcePixels(it, s) } }
-            scene.buildTextures(pix)
+    var loaded by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(key, status) {
+        if (loaded == key) return@LaunchedEffect
+        val have = withContext(Dispatchers.IO) { RoomBuilds.load(ctx, project.id, key) }
+        if (have != null && have.size == scene.walls.size) { textures = have; loaded = key; return@LaunchedEffect }
+        if (status != null) return@LaunchedEffect   // already going (or failed: don't loop)
+        delay(300)
+        vm.saveIfDirty()   // the job reads the project (its erasing) from storage
+        RoomBuilds.start(ctx, project.id, key, edit)
+    }
+    val busy = loaded != key && status?.failed != true
+    // asked once, the first time a room is built: so it can say when it's ready
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(busy) {
+        if (busy && Build.VERSION.SDK_INT >= 33 && !RoomBuilds.canNotify(ctx) && !vm.askedNotify) {
+            vm.askedNotify = true
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        busy = false
     }
 
     var view by remember(main.id) { mutableStateOf(RoomView()) }
@@ -109,7 +120,6 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
                     }
                 }
             }
-            if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("Building the room…", style = MaterialTheme.typography.labelSmall, color = Muted) }
             Spacer(Modifier.weight(1f))
             if (adjusting) FilledTonalButton(onClick = { adjusting = false }) { Text("Hide adjustments") }
             else OutlinedButton(onClick = { adjusting = true }) { Text("Adjust") }
@@ -181,7 +191,11 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Reset") }
                     }
                 }
-                Text("Drag to look around · pinch to zoom in · double-tap to reset", style = MaterialTheme.typography.labelSmall,
+                if (busy) BuildingBanner(RoomBuilds.canNotify(ctx), Modifier.align(if (adjusting) Alignment.BottomCenter else Alignment.TopCenter))
+                if (status?.failed == true && loaded != key) Text("The room couldn't be built from these photos.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
+                if (!busy || !adjusting) Text("Drag to look around · pinch to zoom in · double-tap to reset", style = MaterialTheme.typography.labelSmall,
                     color = Color.Gray, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
                         .background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
@@ -197,6 +211,24 @@ fun Room3DView(vm: AppViewModel, plan: BuildPlan, roomPhotos: List<PhotoSheet>, 
 
     erasing?.let { id ->
         project.photos.firstOrNull { it.id == id }?.let { s -> EraseDialog(vm, s) { erasing = null } }
+    }
+}
+
+/** Over the room while it's being built: it carries on in the background and says when it's done. */
+@Composable
+private fun BuildingBanner(canNotify: Boolean, modifier: Modifier) {
+    Surface(modifier.padding(10.dp).fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Forest.copy(alpha = 0.92f)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("Building the room…", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text(
+                    if (canNotify) "You can use other apps meanwhile: we'll send a notification when it's ready."
+                    else "You can use other apps meanwhile. Allow Room Builder's notifications to be told when it's ready.",
+                    style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f),
+                )
+            }
+        }
     }
 }
 

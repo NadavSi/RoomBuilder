@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- to say when a 3D room built in the background is ready -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- AR is optional: phones without ARCore can still enter measurements by hand. -->
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
@@ -20,6 +22,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">

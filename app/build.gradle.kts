@@ -12,8 +12,8 @@ android {
         applicationId = "com.roombuilder.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.9"
+        versionCode = 12
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -59,9 +59,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.ar:core:1.45.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.work:work-testing:2.9.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.38.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.38.0")
     testImplementation(composeBom)

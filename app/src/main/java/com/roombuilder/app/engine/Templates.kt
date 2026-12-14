@@ -6,6 +6,7 @@ import com.roombuilder.app.model.MaterialSettings
 import com.roombuilder.app.model.Measurement
 import com.roombuilder.app.model.Part
 import com.roombuilder.app.model.Stock
+import com.roombuilder.app.model.WoodUse
 import com.roombuilder.app.model.mm
 import com.roombuilder.app.model.len
 import com.roombuilder.app.model.Units
@@ -84,12 +85,14 @@ private fun r(v: Double) = floor(v)
 private fun sheet(
     name: String, qty: Int, l: Double, w: Double, s: MaterialSettings,
     grain: Boolean = false, notes: String = "", back: Boolean = false, boxes: List<Box3> = emptyList(),
-) = Part(
-    name = name, qty = qty, lengthMm = r(l), widthMm = r(w),
-    thicknessMm = if (back) s.backThicknessMm else s.carcassThicknessMm,
-    material = if (back) s.backMaterial else s.carcassMaterial,
-    stock = Stock.SHEET, grainLocked = grain, notes = notes, boxes = boxes,
-)
+    use: WoodUse = if (back) WoodUse.BACKS else WoodUse.BOARDS,
+) = s.wood(use).let { wood ->
+    Part(
+        name = name, qty = qty, lengthMm = r(l), widthMm = r(w),
+        thicknessMm = wood.thicknessMm, material = wood.name,
+        stock = Stock.SHEET, grainLocked = grain, notes = notes, boxes = boxes,
+    )
+}
 
 /** A flat panel lying in the front (x–y) plane: where it sits in the build. */
 private class PanelFrame(val x: Double, val y: Double, val z: Double, val w: Double, val h: Double)
@@ -98,9 +101,10 @@ private class PanelFrame(val x: Double, val y: Double, val z: Double, val w: Dou
 private fun splitPanel(
     name: String, l: Double, w: Double, s: MaterialSettings, back: Boolean, notes: String, frame: PanelFrame? = null,
 ): List<Part> {
-    val maxL = s.sheetLengthMm - 2 * s.edgeTrimMm
-    val maxW = s.sheetWidthMm - 2 * s.edgeTrimMm
-    val th = if (back) s.backThicknessMm else s.carcassThicknessMm
+    val wood = s.wood(if (back) WoodUse.BACKS else WoodUse.BOARDS)
+    val maxL = wood.lengthMm - 2 * s.edgeTrimMm
+    val maxW = wood.widthMm - 2 * s.edgeTrimMm
+    val th = wood.thicknessMm
     val long = max(l, w); val short = minOf(l, w)
     if (long <= maxL && short <= maxW) return listOf(sheet(name, 1, l, w, s, notes = notes, back = back,
         boxes = frame?.let { listOf(Box3(it.x, it.y, it.z, it.w, it.h, th)) } ?: emptyList()))
@@ -266,9 +270,9 @@ object CabinetTemplate : Template(
             boxes = dividers(bays, bayW, t, plinth + t, b, innerH, carcD))
         parts += sheet("Shelf", shelves, bayW - 2, carcD - 20, s, notes = "Adjustable. Edge band front edge.",
             boxes = shelvesIn(bays, perBay, bayW, t, plinth + t, innerH, b, carcD - 20))
-        parts += sheet("Door", doors, doorH, doorW, s, grain = true,
+        parts += sheet("Door", doors, doorH, doorW, s, grain = true, use = WoodUse.FRONTS,
             notes = "Full overlay, ${gap.mm()} mm gaps. Edge band all 4 edges. 35 mm hinge cups 22 mm from edge.",
-            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, t))
+            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, s.wood(WoodUse.FRONTS).thicknessMm))
         parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.",
             frame = PanelFrame(0.0, plinth, 0.0, w, h - plinth))
 
@@ -349,8 +353,8 @@ object WardrobeTemplate : Template(
                 val span = hatY - (plinth + t)
                 Box3(t + bay * (bayW + t) + 1, plinth + t + k * span / (inBay + 1) - t / 2, b, bayW - 2, t, carcD - 20)
             })
-        parts += sheet("Door", doors, doorH, doorW, s, grain = true, notes = "Full overlay. Edge band all edges.",
-            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, t))
+        parts += sheet("Door", doors, doorH, doorW, s, grain = true, use = WoodUse.FRONTS, notes = "Full overlay. Edge band all edges.",
+            boxes = doorBoxes(doors, doorW, doorH, gap, plinth, d, s.wood(WoodUse.FRONTS).thicknessMm))
         parts += splitPanel("Back panel", h - plinth, w, s, back = true, notes = "Screw on every 150 mm.",
             frame = PanelFrame(0.0, plinth, 0.0, w, h - plinth))
 
@@ -403,12 +407,13 @@ object DeskTemplate : Template(
         val h = if (req.heightMm == null || req.heightMm > 1100) 740.0 else dm.h
         if (req.heightMm != null && req.heightMm > 1100) warnings += "Used 740 mm desk height (the height field looked like a room height)."
         val t = s.carcassThicknessMm
-        val topT = 2 * t
+        val tt = s.wood(WoodUse.TOPS).thicknessMm
+        val topT = 2 * tt
         val legD = d - 30
 
         val parts = listOf(
-            sheet("Top layer", 2, w, d, s, notes = "Glue and screw two layers for a stiff ${topT.mm()} mm top. Edge band front and ends.",
-                boxes = listOf(Box3(0.0, h - topT, 0.0, w, t, d), Box3(0.0, h - t, 0.0, w, t, d))),
+            sheet("Top layer", 2, w, d, s, use = WoodUse.TOPS, notes = "Glue and screw two layers for a stiff ${topT.mm()} mm top. Edge band front and ends.",
+                boxes = listOf(Box3(0.0, h - topT, 0.0, w, tt, d), Box3(0.0, h - tt, 0.0, w, tt, d))),
             sheet("Leg panel", 2, h - topT, legD, s, grain = true, notes = "Flush with the back of the top, 30 mm in from the front.",
                 boxes = listOf(Box3(0.0, 0.0, 0.0, t, h - topT, legD), Box3(w - t, 0.0, 0.0, t, h - topT, legD))),
             sheet("Modesty panel", 1, w - 2 * t, 350.0, s, notes = "Between the legs, 100 mm back from the front edge.",
@@ -453,10 +458,11 @@ object WorkbenchTemplate : Template(
         if (req.heightMm != null && req.heightMm > 1200) warnings += "Used 900 mm bench height (the height field looked like a room height)."
         val (thin, wide) = parseSection(s.timberSection)
         val t = s.carcassThicknessMm
-        val topT = 2 * t
+        val tt = s.wood(WoodUse.TOPS).thicknessMm
+        val topT = 2 * tt
         val frameL = w - 100
         val frameD = d - 100
-        val timber = "Timber (planed)"
+        val timber = s.timberMaterial
         fun tb(name: String, qty: Int, len: Double, notes: String = "", boxes: List<Box3> = emptyList()) =
             Part(name, qty, r(len), wide, thin, timber, Stock.TIMBER, notes = notes, boxes = boxes)
         val railYs = listOf(h - topT - wide, 150.0)
@@ -472,8 +478,8 @@ object WorkbenchTemplate : Template(
                 boxes = railYs.flatMap { y ->
                     listOf(50 + wide, 50 + frameL - wide - thin).map { x -> Box3(x, y, 50 + thin, thin, wide, frameD - 2 * thin) }
                 }),
-            sheet("Top layer", 2, w, d, s, notes = "Two layers glued and screwed = ${topT.mm()} mm top, 50 mm overhang.",
-                boxes = listOf(Box3(0.0, h - topT, 0.0, w, t, d), Box3(0.0, h - t, 0.0, w, t, d))),
+            sheet("Top layer", 2, w, d, s, use = WoodUse.TOPS, notes = "Two layers glued and screwed = ${topT.mm()} mm top, 50 mm overhang.",
+                boxes = listOf(Box3(0.0, h - topT, 0.0, w, tt, d), Box3(0.0, h - tt, 0.0, w, tt, d))),
             sheet("Lower shelf", 1, frameL, frameD, s, notes = "Notch ${thin.mm()}×${wide.mm()} mm at each corner around the legs.",
                 boxes = listOf(Box3(50.0, 150 + wide, 50.0, frameL, t, frameD))),
         )
@@ -512,11 +518,11 @@ object WallShelvesTemplate : Template(
         val s = req.settings; val hints = IdeaHints.parse(req.idea)
         val dm = dims(req); val w = dm.w; val h = dm.h; val d = dm.d; val warnings = dm.warnings
         val count = hints.shelves ?: 3
-        val t = s.carcassThicknessMm
+        val t = s.wood(WoodUse.TOPS).thicknessMm
         val brackets = max(2, ceil(w / 400.0).toInt())
         val spacing = h / (count + 1)
         val parts = listOf(
-            sheet("Shelf layer", count * 2, w, d, s, grain = true,
+            sheet("Shelf layer", count * 2, w, d, s, grain = true, use = WoodUse.TOPS,
                 notes = "Glue pairs face to face = ${(2 * t).mm()} mm thick shelves. Edge band front and ends.",
                 boxes = (1..count).flatMap { k ->
                     val y = spacing * k
