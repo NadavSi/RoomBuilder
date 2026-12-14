@@ -24,6 +24,8 @@ data class BuildRequest(
     val measurements: List<Measurement>,
     val settings: MaterialSettings,
     val photos: List<PhotoInput> = emptyList(),
+    /** Pictures of things to copy or borrow from (not the user's space), sent after [photos]. */
+    val inspiration: List<PhotoInput> = emptyList(),
     /** Asking for a change to a plan already made: that plan, and what the user wants different. */
     val previous: BuildPlan? = null,
     val change: String = "",

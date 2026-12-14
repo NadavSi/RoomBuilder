@@ -181,7 +181,19 @@ class ScreenshotTest {
         shot("15-photo-set-scale")
     }
     @Test fun settings() { app(Screen.Settings); shot("16-settings") }
-    @Test fun woods() { app(Screen.Woods); shot("17-woods") }
+    @Test fun designInspiration() {
+        // a drawn picture of open stairs, as if from the gallery
+        val bm = android.graphics.Bitmap.createBitmap(800, 600, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bm); c.drawColor(android.graphics.Color.rgb(236, 232, 224))
+        val wood = android.graphics.Paint().apply { color = android.graphics.Color.rgb(176, 124, 72) }
+        for (k in 0 until 8) c.drawRect(120f + k * 70f, 520f - k * 60f, 260f + k * 70f, 538f - k * 60f, wood)
+        val f = File(ApplicationProvider.getApplicationContext<Application>().cacheDir, "stairs.png")
+        f.outputStream().use { bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val i = vm.photos.importInspiration(Uri.fromFile(f)).copy(note = "Open treads like these, with a side stringer, in oak")
+        vm.update { it.copy(inspiration = listOf(i)) }
+        app(Screen.Editor, ProjectTab.DESIGN); shot("06b-design-inspiration")
+    }
+        @Test fun woods() { app(Screen.Woods); shot("17-woods") }
     @Test fun woodsMixed() {
         // walnut shelves in the plywood bookcase: the cut list, cuts and 3D show both
         val walnut = vm.materials.woods.first { it.id == "walnutply18" }

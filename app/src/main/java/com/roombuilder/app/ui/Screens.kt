@@ -738,12 +738,82 @@ private fun ChangePanel(vm: AppViewModel) {
     }
 }
 
+/**
+ * Pictures of things to copy or take ideas from (a staircase seen somewhere, a shelf's style), each
+ * with a note of what to take from it. They go to Claude with the photos of the space.
+ */
+@Composable
+private fun InspirationPanel(vm: AppViewModel) {
+    val list = vm.project.inspiration
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AppViewModel.MAX_INSPIRATION)) { uris ->
+        vm.addInspiration(uris)
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    Panel {
+        SectionTitle("Pictures to copy from", if (list.isEmpty()) "optional" else "${list.size} of ${AppViewModel.MAX_INSPIRATION}")
+        Hint("Seen a staircase, a shelf or a cabinet you'd like to copy or take ideas from? Add its picture and say what you want from it. " +
+            "It isn't your space: sizes still come from your measurements.")
+        if (list.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                list.forEachIndexed { k, i ->
+                    Column(Modifier.width(132.dp).clip(RoundedCornerShape(12.dp)).clickable { open = i.id }) {
+                        Box(Modifier.size(132.dp, 99.dp).clip(RoundedCornerShape(12.dp)).background(Line)) {
+                            vm.bitmap(i)?.let { Image(it, "Picture ${k + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                        }
+                        Text(i.note.ifBlank { "Tap to say what to take from it" }, style = MaterialTheme.typography.bodySmall,
+                            color = if (i.note.isBlank()) Muted else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            enabled = !vm.busy && list.size < AppViewModel.MAX_INSPIRATION,
+        ) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add pictures") }
+        if (list.isNotEmpty() && !vm.claudeReady)
+            Hint("Only Claude can use pictures: pair with Athena or add an API key in Settings. The templates plan without them.",
+                Modifier.padding(top = 6.dp))
+    }
+    open?.let { id ->
+        list.firstOrNull { it.id == id }?.let { i -> InspirationDialog(vm, i) { open = null } }
+    }
+}
+
+@Composable
+private fun InspirationDialog(vm: AppViewModel, i: com.roombuilder.app.model.Inspiration, onClose: () -> Unit) {
+    var note by remember { mutableStateOf(i.note) }
+    AlertDialog(
+        onDismissRequest = { vm.setInspirationNote(i.id, note.trim()); vm.saveIfDirty(); onClose() },
+        title = { Text("What to take from it") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                vm.bitmap(i)?.let {
+                    Image(it, null, contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(i.w.toFloat() / i.h).clip(RoundedCornerShape(10.dp)))
+                }
+                OutlinedTextField(note, { note = it }, label = { Text("Note for Claude") }, shape = RoundedCornerShape(12.dp),
+                    placeholder = { Text("e.g. Copy the open treads and the side stringer, in oak") },
+                    minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.setInspirationNote(i.id, note.trim()); vm.saveIfDirty(); onClose() }) { Text("Done") } },
+        dismissButton = {
+            TextButton(onClick = { vm.removeInspiration(i.id); onClose() }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        },
+    )
+}
+
 @Composable
 private fun DesignTab(vm: AppViewModel) {
     val p = vm.project
     var designer by rememberSaveable { mutableStateOf(Designer.AUTO) }
     // the offline templates can't read a sketch, so a sketched photo goes to Claude
     val sketched = p.photos.any { it.sketch.isNotEmpty() }
+    // nor a picture to copy: those go to Claude too, when there's a way to reach it
+    val liked = p.inspiration.isNotEmpty() && vm.claudeReady
     LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Panel {
@@ -757,6 +827,7 @@ private fun DesignTab(vm: AppViewModel) {
                 )
             }
         }
+        item { InspirationPanel(vm) }
         item {
             Panel {
                 SectionTitle("Size", Units.unit.label)
@@ -777,14 +848,19 @@ private fun DesignTab(vm: AppViewModel) {
                 ComboField(
                     value = designer.label, onValueChange = { v -> designer = Designer.entries.first { it.label == v } },
                     label = "Designer", options = Designer.entries.map { it.label }, editable = false,
-                    supporting = if (designer == Designer.AUTO && sketched)
-                        "You've sketched on a photo, so Claude designs it (through Athena, or your API key) and gets your photos." else designer.detail,
+                    supporting = when {
+                        designer == Designer.AUTO && sketched ->
+                            "You've sketched on a photo, so Claude designs it (through Athena, or your API key) and gets your photos."
+                        designer == Designer.AUTO && liked ->
+                            "You've added pictures to copy from, so Claude designs it (through Athena, or your API key) and gets them."
+                        else -> designer.detail
+                    },
                 )
             }
         }
         item {
             Button(
-                onClick = { vm.generate(forceClaude = designer == Designer.CLAUDE || sketched) }, enabled = !vm.busy && p.idea.isNotBlank(),
+                onClick = { vm.generate(forceClaude = designer == Designer.CLAUDE || sketched || liked) }, enabled = !vm.busy && p.idea.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
             ) { Text(if (p.plan == null) "Make the plan" else "Remake the plan", style = MaterialTheme.typography.titleMedium) }
         }

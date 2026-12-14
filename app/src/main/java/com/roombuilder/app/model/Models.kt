@@ -221,6 +221,19 @@ data class PhotoSheet(
     val erase: List<EraseStroke> = emptyList(),
 )
 
+/**
+ * A picture of something the user likes and wants copied or borrowed from (a staircase they saw,
+ * a shelf's style): not their space. Sent to Claude with [note], what to take from it.
+ */
+data class Inspiration(
+    val id: String = UUID.randomUUID().toString(),
+    /** File name in the app's private photos folder. */
+    val file: String,
+    val w: Int,
+    val h: Int,
+    val note: String = "",
+)
+
 /** One brush stroke over something to remove from a photo: points and brush radius in photo pixels. */
 data class EraseStroke(val pts: List<P2>, val radius: Float)
 
@@ -255,6 +268,8 @@ data class Project(
     val changes: List<String> = emptyList(),
     /** The 3D room view's room, once the user has set it up; null until then. */
     val room: RoomSettings? = null,
+    /** Pictures of things to copy or take ideas from, for the design. */
+    val inspiration: List<Inspiration> = emptyList(),
 )
 
 // ---------------- JSON ----------------
@@ -271,6 +286,9 @@ object Json {
         if (p.changes.isNotEmpty()) put("changes", JSONArray(p.changes))
         p.plan?.let { put("plan", plan(it)) }
         put("photos", JSONArray().apply { p.photos.forEach { put(photo(it)) } })
+        if (p.inspiration.isNotEmpty()) put("inspiration", JSONArray().apply {
+            p.inspiration.forEach { i -> put(JSONObject().put("id", i.id).put("file", i.file).put("w", i.w).put("h", i.h).put("note", i.note)) }
+        })
         p.room?.let { r ->
             put("room", JSONObject().apply {
                 put("photoId", r.photoId); put("widthMm", r.widthMm); put("heightMm", r.heightMm)
@@ -293,6 +311,9 @@ object Json {
         changes = o.optJSONArray("changes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         plan = o.optJSONObject("plan")?.let { plan(it) },
         photos = o.optJSONArray("photos").objects().mapNotNull { runCatching { photo(it) }.getOrNull() },
+        inspiration = o.optJSONArray("inspiration").objects().mapNotNull { i ->
+            runCatching { Inspiration(i.getString("id"), i.getString("file"), i.getInt("w"), i.getInt("h"), i.optString("note")) }.getOrNull()
+        },
         room = o.optJSONObject("room")?.let { r ->
             runCatching {
                 RoomSettings(

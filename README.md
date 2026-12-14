@@ -46,6 +46,8 @@ Units (mm / cm / m) are in Settings; sizes are shown and typed in that unit, and
 3. Describe the build and tap **Make the plan**. If a template matches it's used straight away. Otherwise, or if you tap **Ask Claude**, Claude designs it.
 4. Look through the 3D / Blueprint / Parts / Cuts / Hardware / Steps tabs, then tap **Share PDF** (it includes the blueprint and the 3D view) to take the plan to the timber yard.
 
+**Pictures to copy from** (Design tab): seen a staircase, a shelf or a cabinet you like? Add its picture from the gallery (up to 6) and tap it to say what to take from it, e.g. "open treads like these, with a side stringer, in oak". The pictures go to Claude after the photos of your space, marked as not your space: it carries the design over but takes the sizes from your measurements and the materials from your woods. With pictures added, the plan is made by Claude (through Athena or your API key); without either, a template plans it without them.
+
 **Seeing it in your room** (3D tab):
 
 - **In your photo** draws the build into the photo. Tap **Adjust** above the photo for the see-through, turn, tilt and lean sliders; they sit over the photo so you can watch the build while you move them.

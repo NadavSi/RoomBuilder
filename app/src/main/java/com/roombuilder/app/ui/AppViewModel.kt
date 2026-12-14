@@ -22,6 +22,7 @@ import com.roombuilder.app.engine.PlanResult
 import com.roombuilder.app.engine.PlanRouter
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.EraseStroke
+import com.roombuilder.app.model.Inspiration
 import com.roombuilder.app.model.RoomSettings
 import com.roombuilder.app.engine.Inpaint
 import com.roombuilder.app.model.LengthUnit
@@ -192,6 +193,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Cleaned photos and room textures are this many pixels on their long side, at most. */
         const val CLEAN_SIDE = 1400
+        /** Inspiration pictures that go with a plan, at most. */
+        const val MAX_INSPIRATION = 6
     }
 
     fun rename(p: Project, name: String) {
@@ -209,6 +212,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(p: Project) {
         p.photos.forEach { photos.delete(it) }
+        p.inspiration.forEach { photos.delete(it) }
         store.delete(p.id)
         projects = store.list()
     }
@@ -335,6 +339,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return have?.second ?: bitmap(s)
     }
 
+    // ---------------- inspiration pictures ----------------
+
+    private val ideaBitmaps = mutableMapOf<String, ImageBitmap>()
+    fun bitmap(i: Inspiration): ImageBitmap? =
+        ideaBitmaps[i.id] ?: photos.load(i)?.asImageBitmap()?.also { ideaBitmaps[i.id] = it }
+
+    /** Adds pictures (from the gallery) to copy or take ideas from. */
+    fun addInspiration(uris: List<Uri>) {
+        val room = MAX_INSPIRATION - project.inspiration.size
+        if (uris.isEmpty()) return
+        if (room <= 0) { error = "That's the most pictures that can go with a plan ($MAX_INSPIRATION). Remove one to add another."; return }
+        busy = true; error = null; progress = "Adding the pictures…"
+        viewModelScope.launch {
+            try {
+                val added = withContext(Dispatchers.IO) { uris.take(room).mapNotNull { runCatching { photos.importInspiration(it) }.getOrNull() } }
+                update { it.copy(inspiration = it.inspiration + added) }
+                save()
+                if (added.size < minOf(uris.size, room)) error = "Some of those couldn't be read as pictures."
+                else if (uris.size > room) error = "Only $room more could be added: up to $MAX_INSPIRATION pictures go with a plan."
+            } finally { busy = false; progress = null }
+        }
+    }
+
+    fun setInspirationNote(id: String, note: String) {
+        update { p -> p.copy(inspiration = p.inspiration.map { if (it.id == id) it.copy(note = note) else it }) }
+    }
+
+    fun removeInspiration(id: String) {
+        project.inspiration.firstOrNull { it.id == id }?.let { photos.delete(it) }
+        ideaBitmaps.remove(id)
+        update { p -> p.copy(inspiration = p.inspiration.filter { it.id != id }) }
+        save()
+    }
+
     fun deletePhoto(id: String) {
         project.photos.firstOrNull { it.id == id }?.let { photos.delete(it) }
         bitmaps.remove(id); cleaned.remove(id)
@@ -375,13 +413,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         busy = true; error = null; needsTemplateChoice = false; planNote = null
         viewModelScope.launch {
             // every photo goes: unmarked ones still show the space; marked-up ones first if there are very many
+            // inspiration pictures go too, after the photos of the space; they share the limit
+            val liked = p.inspiration.take(MAX_INSPIRATION)
             val inputs = withContext(Dispatchers.IO) {
                 val marked = p.photos.filter { it.ref != null || it.lines.isNotEmpty() || it.sketch.isNotEmpty() }
-                (marked + (p.photos - marked.toSet())).take(PhotoStore.MAX_SENT).mapIndexedNotNull { i, s ->
+                (marked + (p.photos - marked.toSet())).take(PhotoStore.MAX_SENT - liked.size).mapIndexedNotNull { i, s ->
                     photos.annotatedJpeg(s)?.let { PhotoInput(it, photos.describe(i, s)) }
                 }
             }
-            val req = BuildRequest(p.idea, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.measurements, materials, inputs, previous, change)
+            val ideas = withContext(Dispatchers.IO) {
+                liked.mapNotNull { photos.jpeg(it) to it }.filter { it.first != null }.mapIndexed { k, (jpeg, i) ->
+                    PhotoInput(jpeg!!, "Inspiration picture ${k + 1} (image ${inputs.size + k + 1}; not the user's space). " +
+                        (if (i.note.isNotBlank()) "What the user wants from it: ${i.note.trim()}"
+                        else "The user didn't say what to take from it: borrow its design for the build idea."))
+                }
+            }
+            val req = BuildRequest(p.idea, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.measurements, materials, inputs,
+                previous = previous, change = change, inspiration = ideas)
             progress = if (forceClaude || templateId == null) "Working on it…" else null
             val r = PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId,
                 athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken) { msg ->

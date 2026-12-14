@@ -78,6 +78,14 @@ ${woodList(s)}
             (skirting boards, sockets, switches, pipes, radiators, window sills, sloping ceilings, uneven walls)
             and mention them in steps or warnings. Don't invent sizes the photo can't give; if a needed size is
             missing, choose a sensible one and say so in a warning.
+            Inspiration pictures, when there are any, come after the photos of the space and are captioned as
+            such. They are NOT the user's space: they show something the user likes (a staircase, a shelf, a
+            cabinet's style) and wants copied or borrowed from, as each caption says. Carry their design over
+            (shape, structure, proportions, details, how it's put together) and make it fit the user's space and
+            sizes; their sizes come from the user's measurements, never from the picture. Build it from the user's
+            woods; if the picture's look needs another material, choose the nearest listed wood and say so. If
+            what's shown can't sensibly be built at this size or by a DIYer, say so in a warning and plan the
+            nearest thing that can.
             Writing: the user works in ${Units.unit.label}. In the summary, notes, steps and warnings write lengths
             in ${Units.unit.label} (screw and hardware sizes stay as sold, e.g. 4×40 mm). Numeric fields stay in mm.
             ${if (viaTool) "Always answer by calling the submit_plan tool exactly once." else "Answer with the finished plan as your structured output."}
@@ -96,6 +104,7 @@ ${woodList(s)}
             appendLine(measurements)
             appendLine("Saw kerf: ${s.kerfMm.mm()} mm.")
             req.photos.forEach { appendLine(); appendLine(it.caption) }
+            req.inspiration.forEach { appendLine(); appendLine(it.caption) }
             req.previous?.let { prev ->
                 appendLine()
                 appendLine("The plan as it stands, in the same shape as your answer:")
@@ -112,7 +121,7 @@ ${woodList(s)}
         }
 
         val content = JSONArray()
-        req.photos.forEach { ph ->
+        (req.photos + req.inspiration).forEach { ph ->
             content.put(JSONObject().put("type", "image").put("source", JSONObject()
                 .put("type", "base64").put("media_type", "image/jpeg")
                 .put("data", Base64.encodeToString(ph.jpeg, Base64.NO_WRAP))))

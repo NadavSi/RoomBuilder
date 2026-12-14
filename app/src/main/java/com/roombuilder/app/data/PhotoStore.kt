@@ -16,6 +16,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.roombuilder.app.engine.CameraPose
 import com.roombuilder.app.engine.PaperFinder
 import com.roombuilder.app.engine.PhotoMath
+import com.roombuilder.app.model.Inspiration
 import com.roombuilder.app.model.P2
 import com.roombuilder.app.model.PhotoRef
 import com.roombuilder.app.model.Surface
@@ -44,6 +45,31 @@ class PhotoStore(private val context: Context) {
 
     /** Decodes, turns upright (EXIF), scales down and saves a copy. Call off the main thread. */
     fun import(uri: Uri): PhotoSheet {
+        val (upright, focal35) = decodeUpright(uri)
+        val name = "${UUID.randomUUID()}.jpg"
+        File(dir, name).outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        val paper = runCatching { findPaper(upright) }.getOrNull()
+        val sheet = PhotoSheet(file = name, w = upright.width, h = upright.height, focal35 = focal35)
+            .let { s -> paper?.let { s.copy(ref = guessSurface(s, it), refFound = true) } ?: s }
+        upright.recycle()
+        return sheet
+    }
+
+    /** An inspiration picture: kept like a photo, but nothing is looked for in it. Call off the main thread. */
+    fun importInspiration(uri: Uri): Inspiration {
+        val (upright, _) = decodeUpright(uri)
+        val name = "${UUID.randomUUID()}.jpg"
+        File(dir, name).outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return Inspiration(file = name, w = upright.width, h = upright.height).also { upright.recycle() }
+    }
+
+    fun load(i: Inspiration): Bitmap? = BitmapFactory.decodeFile(File(dir, i.file).path)
+    fun delete(i: Inspiration) { File(dir, i.file).delete() }
+    /** The saved JPEG as it is: already upright and no bigger than [MAX_SIDE]. */
+    fun jpeg(i: Inspiration): ByteArray? = File(dir, i.file).takeIf { it.exists() }?.readBytes()
+
+    /** The picture upright (EXIF), at most [MAX_SIDE] on its long side, and its lens as a 35 mm equivalent. */
+    private fun decodeUpright(uri: Uri): Pair<Bitmap, Double?> {
         val cr = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // decodeStream returns null when only reading bounds; it's the stream that must not be null
@@ -75,14 +101,7 @@ class PhotoStore(private val context: Context) {
         if (scale < 1f) m.postScale(scale, scale)
         val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
         if (upright !== raw) raw.recycle()
-
-        val name = "${UUID.randomUUID()}.jpg"
-        File(dir, name).outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        val paper = runCatching { findPaper(upright) }.getOrNull()
-        val sheet = PhotoSheet(file = name, w = upright.width, h = upright.height, focal35 = focal35)
-            .let { s -> paper?.let { s.copy(ref = guessSurface(s, it), refFound = true) } ?: s }
-        upright.recycle()
-        return sheet
+        return upright to focal35
     }
 
     /** An A4 sheet in the photo, if one stands out: corners in the photo's pixels. */
