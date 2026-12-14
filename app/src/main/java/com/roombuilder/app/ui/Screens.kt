@@ -137,6 +137,11 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
                     Text("Room Builder", style = MaterialTheme.typography.headlineSmall, color = Forest,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 28.dp))
                     Text("Measure the space, plan the build", style = MaterialTheme.typography.bodySmall, color = Muted,
+                        modifier = Modifier.padding(start = 16.dp, top = 2.dp))
+                    // an alpha until it's stable: say so
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() }
+                    Text("Version ${version ?: "alpha"}", style = MaterialTheme.typography.labelSmall, color = Muted,
                         modifier = Modifier.padding(start = 16.dp, top = 2.dp, bottom = 20.dp))
                     NavigationDrawerItem(
                         label = { Text("All projects") }, icon = { Icon(Icons.Filled.Home, null) },
