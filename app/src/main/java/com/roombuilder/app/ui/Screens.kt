@@ -177,6 +177,7 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
             }
         },
     ) {
+        Box(Modifier.fillMaxSize()) {
         Crossfade(targetState = screen, animationSpec = tween(220), label = "screen") { s ->
             when (s) {
                 Screen.Home -> HomeScreen(vm, openMenu)
@@ -201,6 +202,25 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
                     )
                 }
             }
+        }
+        // a design asked for in another project finished while this one was open
+        vm.designReady?.let { (_, name) ->
+            if (screen != Screen.Ar && screen !is Screen.Photo) DesignReadyBar(name, onOpen = { vm.openReady() },
+                onDismiss = { vm.designReady = null }, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+        }
+    }
+}
+
+@Composable
+private fun DesignReadyBar(name: String, onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("The new design for \"$name\" is ready", Modifier.weight(1f), color = MaterialTheme.colorScheme.inverseOnSurface,
+                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = onDismiss) { Text("Later", color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.7f)) }
+            TextButton(onClick = onOpen) { Text("Open", color = MaterialTheme.colorScheme.inversePrimary) }
         }
     }
 }

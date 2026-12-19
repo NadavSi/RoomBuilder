@@ -62,13 +62,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var cutPlan by mutableStateOf<CutPlan?>(null)
         private set
-    var busy by mutableStateOf(false)
-        private set
-    /** What the long-running job is doing, e.g. "Claude is designing… 14 KB". */
-    var progress by mutableStateOf<String?>(null)
-        private set
+    /**
+     * Jobs running for each project (by id), with what each is doing now, e.g. "Claude is designing…
+     * 14 KB". A job belongs to the project it was started in, and so does its result: switching to
+     * another project meanwhile neither shows the job there nor puts its result there.
+     */
+    private var jobs by mutableStateOf<Map<String, String?>>(emptyMap())
+    val busy: Boolean get() = project.id in jobs
+    val progress: String? get() = jobs[project.id]
+    private fun setJob(id: String, progress: String?) { jobs = jobs + (id to progress) }
+    private fun endJob(id: String) { jobs = jobs - id }
+
     var error by mutableStateOf<String?>(null)
     var needsTemplateChoice by mutableStateOf(false)
+
+    /** Stands in for [PlanRouter] in tests. */
+    internal var planner: (suspend (BuildRequest) -> PlanResult)? = null
+
+    /** A design that finished for a project that wasn't open: its id and name, until it's opened or dismissed. */
+    var designReady by mutableStateOf<Pair<String, String>?>(null)
+
+    /** What a finished job had to say, kept for its project if it wasn't open then, and shown when it's opened. */
+    private class Outcome(val note: String? = null, val error: String? = null, val needsChoice: Boolean = false)
+    private val outcomes = mutableMapOf<String, Outcome>()
     var materials by mutableStateOf(settings.materials)
         private set
     var dirty by mutableStateOf(false)
@@ -126,7 +142,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun open(p: Project) {
         project = p
         cutPlan = p.plan?.let { CutOptimizer.optimize(it.parts, materials) }
-        dirty = false; error = null
+        dirty = false; error = null; planNote = null; needsTemplateChoice = false
+        outcomes.remove(p.id)?.let { o -> planNote = o.note; error = o.error; needsTemplateChoice = o.needsChoice }
+        if (designReady?.first == p.id) designReady = null
         tab = if (p.plan != null) ProjectTab.MODEL else ProjectTab.SPACE
         screen = Screen.Editor
     }
@@ -137,6 +155,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun update(transform: (Project) -> Project) {
         project = transform(project).copy(updatedAt = System.currentTimeMillis())
         dirty = true
+    }
+
+    /**
+     * Changes project [id] and saves it: the open one if it still is, else its stored copy, so a job
+     * that ends after the user has moved to another project lands in its own. False if it's gone.
+     */
+    private fun updateProject(id: String, transform: (Project) -> Project): Boolean {
+        if (project.id == id) { update(transform); save(); return true }
+        val stored = store.list().firstOrNull { it.id == id } ?: return false
+        store.save(transform(stored).copy(updatedAt = System.currentTimeMillis()))
+        projects = store.list()
+        return true
     }
 
     fun addMeasurements(ms: List<Measurement>) {
@@ -203,6 +233,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else { store.save(p.copy(name = n)); projects = store.list() }
     }
 
+    /** Opens the project whose design just finished in the background. */
+    fun openReady() {
+        val id = designReady?.first ?: return
+        designReady = null
+        saveIfDirty()
+        store.list().firstOrNull { it.id == id }?.let { open(it) }
+    }
+
     fun deleteCurrent() {
         val p = project
         dirty = false
@@ -231,17 +269,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Copies a picture (from the camera or the gallery) into the project and opens it for measuring. */
     fun importPhoto(uri: Uri) {
-        busy = true; error = null; progress = "Loading the photo…"
+        val id = project.id
+        setJob(id, "Loading the photo…"); error = null
         viewModelScope.launch {
             try {
                 val sheet = withContext(Dispatchers.IO) { photos.import(uri) }
-                update { it.copy(photos = it.photos + sheet) }
-                save()
-                screen = Screen.Photo(sheet.id)
+                updateProject(id) { it.copy(photos = it.photos + sheet) }
+                if (project.id == id) screen = Screen.Photo(sheet.id)
             } catch (e: Exception) {
-                error = e.message ?: "Couldn't load that photo."
+                if (project.id == id) error = e.message ?: "Couldn't load that photo."
             } finally {
-                busy = false; progress = null
+                endJob(id)
             }
         }
     }
@@ -350,15 +388,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val room = MAX_INSPIRATION - project.inspiration.size
         if (uris.isEmpty()) return
         if (room <= 0) { error = "That's the most pictures that can go with a plan ($MAX_INSPIRATION). Remove one to add another."; return }
-        busy = true; error = null; progress = "Adding the pictures…"
+        val id = project.id
+        setJob(id, "Adding the pictures…"); error = null
         viewModelScope.launch {
             try {
                 val added = withContext(Dispatchers.IO) { uris.take(room).mapNotNull { runCatching { photos.importInspiration(it) }.getOrNull() } }
-                update { it.copy(inspiration = it.inspiration + added) }
-                save()
-                if (added.size < minOf(uris.size, room)) error = "Some of those couldn't be read as pictures."
-                else if (uris.size > room) error = "Only $room more could be added: up to $MAX_INSPIRATION pictures go with a plan."
-            } finally { busy = false; progress = null }
+                updateProject(id) { it.copy(inspiration = it.inspiration + added) }
+                if (project.id == id) {
+                    if (added.size < minOf(uris.size, room)) error = "Some of those couldn't be read as pictures."
+                    else if (uris.size > room) error = "Only $room more could be added: up to $MAX_INSPIRATION pictures go with a plan."
+                }
+            } finally { endJob(id) }
         }
     }
 
@@ -406,7 +446,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun generate(forceClaude: Boolean = false, templateId: String? = null, previous: BuildPlan? = null, change: String = "") {
         val p = project
-        busy = true; error = null; needsTemplateChoice = false; planNote = null
+        if (p.id in jobs) return
+        // stored now, so the result has somewhere to go if the user opens another project meanwhile
+        save()
+        setJob(p.id, null); error = null; needsTemplateChoice = false; planNote = null
+        outcomes.remove(p.id)
         viewModelScope.launch {
             // every photo goes: unmarked ones still show the space; marked-up ones first if there are very many
             // inspiration pictures go too, after the photos of the space; they share the limit
@@ -426,24 +470,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val req = BuildRequest(p.idea, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.measurements, materials, inputs,
                 previous = previous, change = change, inspiration = ideas)
-            progress = if (forceClaude || templateId == null) "Working on it…" else null
-            val r = PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId,
-                athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken) { msg ->
-                viewModelScope.launch(Dispatchers.Main) { progress = msg }
+            setJob(p.id, if (forceClaude || templateId == null) "Working on it…" else null)
+            val r = try {
+                planner?.invoke(req) ?: PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId,
+                    athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken) { msg ->
+                    viewModelScope.launch(Dispatchers.Main) { if (p.id in jobs) setJob(p.id, msg) }
+                }
+            } catch (e: Exception) {
+                PlanResult.Error(e.message ?: "The design couldn't be made.")
+            } finally {
+                endJob(p.id)
             }
+            // the result goes to the project it was asked for, open or not
+            val open = project.id == p.id
             when (r) {
                 is PlanResult.Ok -> {
-                    planNote = listOfNotNull(r.note, sizeCheck(p, r.plan)).joinToString(" ").ifEmpty { null }
-                    update { it.copy(changes = if (change.isNotBlank()) it.changes + change else emptyList()) }
-                    update { it.copy(plan = r.plan, name = if (it.name.startsWith("Project ")) r.plan.title else it.name) }
-                    cutPlan = CutOptimizer.optimize(r.plan.parts, materials)
-                    save()
-                    tab = ProjectTab.MODEL
+                    val note = listOfNotNull(r.note, sizeCheck(p, r.plan)).joinToString(" ").ifEmpty { null }
+                    val saved = updateProject(p.id) {
+                        it.copy(plan = r.plan, name = if (it.name.startsWith("Project ")) r.plan.title else it.name,
+                            changes = if (change.isNotBlank()) it.changes + change else emptyList())
+                    }
+                    if (!saved) return@launch
+                    if (open) {
+                        planNote = note
+                        cutPlan = CutOptimizer.optimize(r.plan.parts, materials)
+                        tab = ProjectTab.MODEL
+                    } else {
+                        note?.let { outcomes[p.id] = Outcome(note = it) }
+                        designReady = p.id to (store.list().firstOrNull { it.id == p.id }?.name ?: p.name)
+                    }
                 }
-                PlanResult.NeedsChoice -> needsTemplateChoice = true
-                is PlanResult.Error -> error = r.message
+                PlanResult.NeedsChoice -> if (open) needsTemplateChoice = true else outcomes[p.id] = Outcome(needsChoice = true)
+                is PlanResult.Error -> if (open) error = r.message else outcomes[p.id] = Outcome(error = r.message)
             }
-            busy = false; progress = null
         }
     }
 }
