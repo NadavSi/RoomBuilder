@@ -234,9 +234,9 @@ class RoomScene(
             }
         }
         val n = boxes.size
-        val px = Array(n) { i ->
-            boxes[i].box.corners().map { c -> scr(c[0], c[1], c[2]) }.toTypedArray()
-        }
+        val solids = boxes.map { it.box.solid() }
+        val facePx = solids.map { sol -> sol.faces.map { f -> f.pts.map { c -> scr(c[0], c[1], c[2]) } } }
+        val px = facePx.map { it.flatten() }
         val sb = Array(n) { i ->
             val ps = px[i].filterNotNull()
             if (ps.isEmpty()) floatArrayOf(0f, 0f, 0f, 0f)
@@ -249,16 +249,13 @@ class RoomScene(
         }
         for (i in Scene.backToFront(boxes, eye, sb)) {
             if (px[i].any { it == null }) continue
-            val q = boxes[i].box
-            val wc = q.corners()
             val base = partColor(plan.parts[boxes[i].part])
-            for (fi in 0 until 6) {
-                if (!q.facing(fi, eye, wc)) continue
-                val loop = Scene.loops[fi]
+            solids[i].faces.forEachIndexed { fi, f ->
+                if (!f.facing(eye)) return@forEachIndexed
                 path.reset()
-                loop.forEachIndexed { j, k -> val p = px[i][k]!!; if (j == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1]) }
+                facePx[i][fi].forEachIndexed { j, pp -> val p = pp!!; if (j == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1]) }
                 path.close()
-                fill.color = Scene.shade(base, q.normal(fi)); fill.alpha = alpha
+                fill.color = Scene.shade(base, f.normal); fill.alpha = alpha
                 canvas.drawPath(path, fill)
                 canvas.drawPath(path, edge)
             }

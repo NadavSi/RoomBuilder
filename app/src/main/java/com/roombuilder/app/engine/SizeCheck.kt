@@ -20,16 +20,41 @@ object SizeCheck {
         return plan.widthMm >= plan.depthMm
     }
 
+    private fun off(want: Double, got: Double) = abs(want - got) > maxOf(20.0, want * 0.03)
+
+    /**
+     * A stair's possible widths, from its treads: the longest tread, and that with a stringer each side
+     * (treads housed between stringers). Empty if the plan has no treads to go by.
+     */
+    fun treadWidths(plan: BuildPlan): List<Double> {
+        val tread = plan.parts.filter { "tread" in it.name.lowercase() }.maxOfOrNull { it.lengthMm } ?: return emptyList()
+        val stringer = plan.parts.filter { p -> "stringer" in p.name.lowercase() || p.boxes.any { it.tilted } }
+            .minOfOrNull { it.thicknessMm }
+        return listOfNotNull(tread, stringer?.let { tread + 2 * it })
+    }
+
     /** The sizes asked for that the plan misses: what, wanted, got (mm). [names] are the idea, project name and so on. */
     fun mismatches(plan: BuildPlan, widthMm: Double?, heightMm: Double?, depthMm: Double?, vararg names: String): List<Triple<String, Double, Double>> {
         val stair = isStair(plan.title, *names)
         val alongX = stair && runsAlongX(plan)
-        val across = if (alongX) plan.depthMm else plan.widthMm
         val run = if (alongX) plan.widthMm else plan.depthMm
+        // a stair's width is what its treads span; an L-shaped one's overall sizes include its other flight
+        val acrossChoices = if (stair) treadWidths(plan).ifEmpty { listOf(if (alongX) plan.depthMm else plan.widthMm) } else listOf(plan.widthMm)
+        val width = widthMm?.let { want ->
+            if (acrossChoices.any { !off(want, it) }) null
+            else Triple(if (stair) "width across the treads" else "width", want, acrossChoices.minBy { abs(it - want) })
+        }
         return listOfNotNull(
-            widthMm?.let { Triple(if (stair) "width across the treads" else "width", it, across) },
-            heightMm?.let { Triple("height", it, plan.heightMm) },
-            depthMm?.let { Triple(if (stair) "run" else "depth", it, run) },
-        ).filter { (_, want, got) -> abs(want - got) > maxOf(20.0, want * 0.03) }
+            width,
+            heightMm?.let { Triple("height", it, plan.heightMm) }?.takeIf { off(it.second, it.third) },
+            // an L-shaped stair's run isn't one length, so a stair's run is only checked when it's straight
+            depthMm?.let { Triple(if (stair) "run" else "depth", it, run) }?.takeIf { off(it.second, it.third) && !(stair && lShaped(plan)) },
+        )
+    }
+
+    /** Whether a stair turns: treads running both ways. */
+    private fun lShaped(plan: BuildPlan): Boolean {
+        val boxes = plan.parts.filter { "tread" in it.name.lowercase() }.flatMap { it.boxes }.filter { !it.tilted }
+        return boxes.any { it.w > it.d } && boxes.any { it.d > it.w }
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.roombuilder.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.5-alpha"
+        versionCode = 18
+        versionName = "1.6-alpha"
     }
 
     buildTypes {

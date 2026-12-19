@@ -233,6 +233,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else { store.save(p.copy(name = n)); projects = store.list() }
     }
 
+    /**
+     * Moves the open project's design (plan and the changes asked for on it) to project [targetId],
+     * replacing any design there, then opens that project. Photos and measurements stay put.
+     */
+    fun moveDesign(targetId: String) {
+        val plan = project.plan ?: return
+        if (targetId == project.id) return
+        val changes = project.changes
+        val moved = updateProject(targetId) { it.copy(plan = plan, changes = changes) }
+        if (!moved) { error = "That project isn't there any more."; return }
+        update { it.copy(plan = null, changes = emptyList()) }
+        save()
+        planNote = null
+        store.list().firstOrNull { it.id == targetId }?.let { open(it) }
+    }
+
     /** Opens the project whose design just finished in the background. */
     fun openReady() {
         val id = designReady?.first ?: return

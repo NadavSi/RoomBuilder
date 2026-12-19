@@ -73,6 +73,28 @@ class DesignOwnerTest {
         assertNull(vm.designReady)
     }
 
+    @Test fun aDesignCanBeMovedToTheProjectItBelongsTo() {
+        val vm = AppViewModel(ctx)
+        vm.projectFromIdea("Staircase to the loft"); vm.rename(vm.project, "Sahar staircase")
+        val stairId = vm.project.id
+        vm.projectFromIdea("wardrobe"); vm.rename(vm.project, "Wardrobe")
+        val wardrobeId = vm.project.id
+        // the stair design that landed in the wardrobe
+        val stair = Templates.match("bookcase")!!.build(com.roombuilder.app.engine.BuildRequest(
+            "stair", 900.0, 2500.0, 300.0, emptyList(), vm.materials)).copy(title = "Open L-shaped stair")
+        vm.update { it.copy(plan = stair, changes = listOf("make it L-shaped")) }; vm.save()
+
+        vm.moveDesign(stairId)
+
+        assertEquals(stairId, vm.project.id)
+        assertEquals("Open L-shaped stair", vm.project.plan?.title)
+        assertEquals(listOf("make it L-shaped"), vm.project.changes)
+        val wardrobe = vm.projects.first { it.id == wardrobeId }
+        assertNull(wardrobe.plan)
+        assertTrue(wardrobe.changes.isEmpty())
+        assertEquals("Wardrobe", wardrobe.name)
+    }
+
     @Test fun aDesignFinishedInTheOpenProjectStaysThere() {
         val vm = AppViewModel(ctx)
         vm.planner = { PlanResult.Error("Claude is busy") }

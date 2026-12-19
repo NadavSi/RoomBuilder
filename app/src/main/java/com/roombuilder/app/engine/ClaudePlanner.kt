@@ -2,6 +2,7 @@ package com.roombuilder.app.engine
 
 import android.util.Base64
 import com.roombuilder.app.model.Box3
+import com.roombuilder.app.model.Cut
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.HardwareItem
 import com.roombuilder.app.model.Part
@@ -82,6 +83,13 @@ ${woodList(s)}
             a stair the tilt is the pitch, atan(total rise / total going); the stringer runs from the floor at
             the bottom step to the landing or upper floor, under or beside every tread. Leave tilt out for
             level and upright pieces. In a sloped part's notes, give its angle and the plumb and level end cuts.
+            Cut sloped pieces to fit: where one meets another part, give the cut in its box's cuts so it ends flush
+            and doesn't run past or into that part. Each cut is a flat saw cut along the plane where axis (x, y or z)
+            equals at_mm, keeping the side given by keep ("below" or "above" that value). On a stringer running
+            along x: a plumb cut is axis x (e.g. keep below the face of the post or header it butts at the top, keep
+            above the face of the landing it starts from), a level cut is axis y (e.g. keep below the underside of a
+            landing it tucks under). The level cut where a sloped piece stands on the floor is made for you. Make the
+            box long enough to reach every cut; its length on the cut list is the length before cutting.
             Photos: marked lines are labelled L1, L2… with their lengths; the blue shape is the known-size
             reference; red freehand strokes are the user's rough sketch of what they want, which sets the
             layout and look but not the sizes. There may be several photos of the same space from different
@@ -247,7 +255,12 @@ ${woodList(s)}
                     .put("boxes", JSONArray().apply {
                         pt.boxes.forEach { b -> put(JSONObject().put("x_mm", r(b.x)).put("y_mm", r(b.y)).put("z_mm", r(b.z))
                             .put("w_mm", r(b.w)).put("h_mm", r(b.h)).put("d_mm", r(b.d))
-                            .apply { if (b.tilted) put("tilt_deg", Math.round(b.tiltDeg * 10) / 10.0).put("tilt_axis", b.tiltAxis.toString()) }) }
+                            .apply { if (b.tilted) put("tilt_deg", Math.round(b.tiltDeg * 10) / 10.0).put("tilt_axis", b.tiltAxis.toString()) }
+                            .apply {
+                                if (b.cuts.isNotEmpty()) put("cuts", JSONArray().apply {
+                                    b.cuts.forEach { c -> put(JSONObject().put("axis", c.axis.toString()).put("at_mm", r(c.at)).put("keep", if (c.keepBelow) "below" else "above")) }
+                                })
+                            }) }
                     }))
             }
         })
@@ -276,7 +289,12 @@ ${woodList(s)}
                 if (v.any { it.isNaN() } || v[3] <= 0 || v[4] <= 0 || v[5] <= 0) null
                 else {
                     val tilt = b.optDouble("tilt_deg", 0.0).let { if (it.isNaN() || abs(it) < 0.5 || abs(it) > 89.5) 0.0 else it }
-                    Box3(v[0], v[1], v[2], v[3], v[4], v[5], tiltDeg = tilt, tiltAxis = if (b.optString("tilt_axis") == "x") 'x' else 'z')
+                    val cuts = b.optJSONArray("cuts").objects().mapNotNull { c ->
+                        val axis = c.optString("axis").lowercase().firstOrNull()?.takeIf { it in "xyz" } ?: return@mapNotNull null
+                        val at = c.optDouble("at_mm", Double.NaN).takeIf { it.isFinite() } ?: return@mapNotNull null
+                        Cut(axis, at, keepBelow = c.optString("keep") != "above")
+                    }
+                    Box3(v[0], v[1], v[2], v[3], v[4], v[5], tiltDeg = tilt, tiltAxis = if (b.optString("tilt_axis") == "x") 'x' else 'z', cuts = cuts)
                 }
             }.take(qty)
             val name = p.optString("name", "Part")
@@ -293,7 +311,7 @@ ${woodList(s)}
                 material = p.optString("material", req.settings.carcassMaterial),
                 stock = if (p.optString("stock") == "timber") Stock.TIMBER else Stock.SHEET,
                 grainLocked = p.optBoolean("grain_locked", false),
-                notes = p.optString("notes"),
+                notes = angleNote(p.optString("notes"), boxes),
                 boxes = boxes,
             )
         }
@@ -317,6 +335,15 @@ ${woodList(s)}
         )
     }
 
+    /** A sloped part's notes say its angle and the angles of its end cuts, if Claude's didn't. */
+    internal fun angleNote(notes: String, boxes: List<Box3>): String {
+        val tilt = boxes.firstOrNull { it.tilted }?.tiltDeg?.let { abs(it) } ?: return notes
+        if ("°" in notes) return notes
+        val a = Math.round(tilt * 10) / 10.0; val p = Math.round((90 - tilt) * 10) / 10.0
+        val add = "Slopes at $a° from level: plumb cuts are at $p° to its edge, level cuts at $a°."
+        return if (notes.isBlank()) add else "${notes.trim()} $add"
+    }
+
     private fun toolSchema(): JSONObject {
         fun str() = JSONObject().put("type", "string")
         fun num() = JSONObject().put("type", "number")
@@ -332,6 +359,11 @@ ${woodList(s)}
                 "tilt_deg" to num().put("description", "Only for a sloped piece: degrees it is turned about its own centre."),
                 "tilt_axis" to JSONObject().put("type", "string").put("enum", JSONArray(listOf("x", "z")))
                     .put("description", "z: slope runs left-right, positive raises the +x end. x: slope runs back-front, positive raises the +z end."),
+                "cuts" to arr(obj(mapOf(
+                    "axis" to JSONObject().put("type", "string").put("enum", JSONArray(listOf("x", "y", "z"))),
+                    "at_mm" to num(),
+                    "keep" to JSONObject().put("type", "string").put("enum", JSONArray(listOf("below", "above"))),
+                ), listOf("axis", "at_mm", "keep"))).put("description", "Saw cuts that trim the piece where it meets other parts: plumb cuts (x or z) and level cuts (y)."),
             ),
             boxKeys,
         )

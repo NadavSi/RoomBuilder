@@ -99,10 +99,10 @@ class PhotoPlacement(
     fun faces(): List<PhotoFace> {
         if (b == null) return emptyList()
         val n = boxes.size
-        val camCorners = Array(n) { i ->
-            boxes[i].box.corners().map { c -> cam(c[0], c[1], c[2]) }.toTypedArray()
-        }
-        val px = Array(n) { i -> camCorners[i].map { pose.pixel(it) } }
+        val solids = boxes.map { it.box.solid() }
+        // each face's corners in photo pixels (null behind the camera)
+        val facePx = solids.map { sol -> sol.faces.map { f -> f.pts.map { c -> pose.pixel(cam(c[0], c[1], c[2])) } } }
+        val px = facePx.map { it.flatten() }
         val sb = Array(n) { i ->
             val ps = px[i].filterNotNull()
             if (ps.isEmpty()) floatArrayOf(0f, 0f, 0f, 0f)
@@ -112,13 +112,10 @@ class PhotoPlacement(
         val out = ArrayList<PhotoFace>()
         for (i in Scene.backToFront(boxes, eye, sb)) {
             if (px[i].any { it == null }) continue
-            val q = boxes[i].box
-            val wc = q.corners()
             val base = partColor(plan.parts[boxes[i].part])
-            for (fi in 0 until 6) {
+            solids[i].faces.forEachIndexed { fi, f ->
                 // a face shows when the camera is on its outward side
-                if (!q.facing(fi, eye, wc)) continue
-                out += PhotoFace(Scene.loops[fi].map { px[i][it]!! }, Scene.shade(base, q.normal(fi)), boxes[i].part)
+                if (f.facing(eye)) out += PhotoFace(facePx[i][fi].map { it!! }, Scene.shade(base, f.normal), boxes[i].part)
             }
         }
         return out

@@ -212,6 +212,38 @@ fun RoomBuilderApp(vm: AppViewModel, drawerOpen: Boolean = false) {
     }
 }
 
+/**
+ * Moves this project's design (its plan: the 3D model, blueprint and build plan) to another project,
+ * e.g. one that came out in the wrong project. Photos and measurements stay where they are.
+ */
+@Composable
+private fun MoveDesignDialog(vm: AppViewModel, p: Project, onDismiss: () -> Unit) {
+    val others = remember(vm.projects) { vm.projects.filter { it.id != p.id } }
+    var target by remember { mutableStateOf<Project?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move \"${p.plan?.title ?: "the design"}\" to…") },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                Text("Its 3D model, blueprint and build plan go to the project you pick. Photos and measurements stay here.",
+                    style = MaterialTheme.typography.bodyMedium, color = Muted)
+                Spacer(Modifier.height(8.dp))
+                others.forEach { o ->
+                    Row(Modifier.fillMaxWidth().clickable { target = o }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = target?.id == o.id, onClick = { target = o })
+                        Column {
+                            Text(o.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (o.plan != null) Text("Its design \"${o.plan.title}\" will be replaced", style = MaterialTheme.typography.labelSmall, color = Muted)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = target != null, onClick = { target?.let { vm.moveDesign(it.id) }; onDismiss() }) { Text("Move") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
 @Composable
 private fun DesignReadyBar(name: String, onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), shape = RoundedCornerShape(14.dp),
@@ -465,6 +497,7 @@ fun EditorScreen(vm: AppViewModel) {
     var addMeasurement by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var moveDesign by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
 
     var pendingCapture by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -513,6 +546,8 @@ fun EditorScreen(vm: AppViewModel) {
                         IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { more = false; rename = true })
+                            if (p.plan != null && vm.projects.any { it.id != p.id })
+                                DropdownMenuItem(text = { Text("Move design to…") }, onClick = { more = false; moveDesign = true })
                             DropdownMenuItem(text = { Text("Delete project") }, onClick = { more = false; confirmDelete = true })
                         }
                     }
@@ -563,6 +598,7 @@ fun EditorScreen(vm: AppViewModel) {
         onDismiss = { addMeasurement = false },
     )
     if (rename) RenameDialog(p.name, onDone = { vm.rename(p, it); rename = false }, onDismiss = { rename = false })
+    if (moveDesign) MoveDesignDialog(vm, p, onDismiss = { moveDesign = false })
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete \"${p.name}\"?") },

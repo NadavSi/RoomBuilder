@@ -26,14 +26,23 @@ enum class Stock { SHEET, TIMBER }
  * x = left→right, y = floor→up, z = back (wall) → front. A sloped piece (a stair stringer, a brace,
  * a handrail) is that box tilted by [tiltDeg] about its own centre, around the [tiltAxis] ('z' or 'x'):
  * about z, a positive tilt raises its right (+x) end; about x, it raises its front (+z) end.
- * The sizes stay the piece's own, before tilting.
+ * The sizes stay the piece's own, before tilting. [cuts] trim it where it meets other parts.
  */
 data class Box3(
     val x: Double, val y: Double, val z: Double, val w: Double, val h: Double, val d: Double,
     val tiltDeg: Double = 0.0, val tiltAxis: Char = 'z',
+    val cuts: List<Cut> = emptyList(),
 ) {
     val tilted: Boolean get() = tiltDeg != 0.0
 }
+
+/**
+ * A straight saw cut across a piece, along the plane where build coordinate [axis] ('x', 'y' or 'z')
+ * is [at] mm; [keepBelow] keeps the side below it. On a sloped piece, a cut on y is a level cut (where
+ * it sits on the floor or tucks under a landing) and one on x or z is a plumb cut (where it butts a
+ * post, header or landing).
+ */
+data class Cut(val axis: Char, val at: Double, val keepBelow: Boolean)
 
 data class Part(
     val name: String,
@@ -384,9 +393,12 @@ object Json {
         put("material", p.material); put("stock", p.stock.name)
         put("grainLocked", p.grainLocked); put("notes", p.notes)
         put("boxes", JSONArray().apply {
-            // a tilted box adds its angle and axis (0 = x, 2 = z)
+            // a tilted or cut box adds its angle and axis (0 = x, 2 = z), then each cut as axis (0, 1, 2), at, keep below (1 or 0)
             p.boxes.forEach { b ->
-                put(JSONArray(listOf(b.x, b.y, b.z, b.w, b.h, b.d) + if (b.tilted) listOf(b.tiltDeg, if (b.tiltAxis == 'x') 0.0 else 2.0) else emptyList()))
+                val more = if (!b.tilted && b.cuts.isEmpty()) emptyList()
+                    else listOf(b.tiltDeg, if (b.tiltAxis == 'x') 0.0 else 2.0) +
+                        b.cuts.flatMap { c -> listOf("xyz".indexOf(c.axis).toDouble(), c.at, if (c.keepBelow) 1.0 else 0.0) }
+                put(JSONArray(listOf(b.x, b.y, b.z, b.w, b.h, b.d) + more))
             }
         })
     }
@@ -406,7 +418,10 @@ object Json {
                 val b = a.optJSONArray(i) ?: return@mapNotNull null
                 if (b.length() < 6) null
                 else Box3(b.optDouble(0), b.optDouble(1), b.optDouble(2), b.optDouble(3), b.optDouble(4), b.optDouble(5),
-                    tiltDeg = b.optDouble(6, 0.0), tiltAxis = if (b.optInt(7, 2) == 0) 'x' else 'z')
+                    tiltDeg = b.optDouble(6, 0.0), tiltAxis = if (b.optInt(7, 2) == 0) 'x' else 'z',
+                    cuts = (8 until b.length() - 2 step 3).map { k ->
+                        Cut("xyz"[b.optInt(k).coerceIn(0, 2)], b.optDouble(k + 1), b.optInt(k + 2) == 1)
+                    })
             }
         },
     )

@@ -79,15 +79,11 @@ object Blueprint {
         val path = Path()
         /** A part's outline in one view: the hull of its corners, each mapped by [at] to the page. */
         fun outline(q: com.roombuilder.app.model.Box3, at: (DoubleArray) -> Pair<Float, Float>) {
-            val h = hull(q.corners().map(at))
+            val h = hull(q.solid().points.map(at))
             path.reset(); path.moveTo(h[0].first, h[0].second); for (k in 1 until h.size) path.lineTo(h[k].first, h[k].second); path.close()
             c.drawPath(path, fill); c.drawPath(path, line)
         }
 
-        // Front and side views end at the floor: a sloped piece's corner that dips below it is cut off
-        // there (its level cut), so it doesn't run into the dimensions.
-        c.save()
-        c.clipRect(r.left, r.top, r.right, fyBot + line.strokeWidth / 2)
         // FRONT: x right, y up; nearer (larger z) drawn last
         boxes.sortedBy { it.box.hi()[2] }.forEach { p ->
             outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
@@ -96,14 +92,13 @@ object Blueprint {
         boxes.sortedBy { it.box.hi()[0] }.forEach { p ->
             outline(p.box) { v -> sx0 + (b.maxZ - v[2]).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
         }
-        c.restore()
         // PLAN from above: back at the top, front at the bottom
         boxes.sortedBy { it.box.hi()[1] }.forEach { p ->
             outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to pyTop + (v[2] - b.minZ).toFloat() * s }
         }
 
         // P-numbers on the front view, only where that part's front face is the visible one
-        val fronts = boxes.map { p -> hull(p.box.corners().map { it[0].toFloat() to it[1].toFloat() }) }
+        val fronts = boxes.map { p -> hull(p.box.solid().points.map { it[0].toFloat() to it[1].toFloat() }) }
         boxes.forEachIndexed { i, p ->
             val q = p.box
             val cx = q.x + q.w / 2; val cy = q.y + q.h / 2; val front = q.hi()[2]

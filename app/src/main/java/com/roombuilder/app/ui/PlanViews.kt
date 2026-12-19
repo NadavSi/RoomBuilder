@@ -53,7 +53,7 @@ import com.roombuilder.app.render.Blueprint
 import com.roombuilder.app.render.Scene
 import com.roombuilder.app.render.View3D
 import com.roombuilder.app.render.bounds
-import com.roombuilder.app.render.corners
+import com.roombuilder.app.render.solid
 import com.roombuilder.app.render.hi
 import com.roombuilder.app.render.partColor
 import com.roombuilder.app.render.placed
@@ -584,7 +584,7 @@ private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitm
                     val cx = (b.minX + b.maxX) / 2
                     boxes.sortedBy { it.box.hi()[2] }.forEach { pb ->
                         // the part's outline seen from the front: its corners' hull, so sloped parts show sloped
-                        val outline = Blueprint.hull(pb.box.corners().map { (it[0] - cx).toFloat() to (it[1] - b.minY).toFloat() })
+                        val outline = Blueprint.hull(pb.box.solid().points.map { (it[0] - cx).toFloat() to (it[1] - b.minY).toFloat() })
                         val corners = outline.map { (x, y) -> project(x.toDouble(), y.toDouble()) }
                         if (corners.size < 3 || corners.any { it == null }) return@forEach
                         val pts = corners.map { scr(it!!) }

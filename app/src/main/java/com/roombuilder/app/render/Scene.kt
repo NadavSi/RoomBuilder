@@ -28,10 +28,7 @@ data class View3D(
 /** Every placed box of a plan, tagged with its part index (P-number − 1). */
 data class PlacedBox(val part: Int, val box: Box3)
 
-/**
- * The space a build takes. [minY] is where it stands: a tilted piece's lower corner may dip under the
- * floor (y = 0) where its level cut will be, and that counts neither toward the floor nor the height.
- */
+/** The space a build takes, from its pieces as cut (a sloped piece stands on a level cut at the floor). */
 class Bounds(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double) {
     val w get() = maxX - minX
     val h get() = maxY - minY
@@ -44,12 +41,8 @@ fun BuildPlan.placed(): List<PlacedBox> =
 fun List<PlacedBox>.bounds(): Bounds? {
     if (isEmpty()) return null
     val lo = map { it.box.lo() }; val hi = map { it.box.hi() }
-    // the floor is y = 0, or the lowest upright piece if one stands below it; tilted pieces don't lower it
-    val lowest = lo.minOf { it[1] }
-    val upright = indices.filter { !this[it].box.tilted }.minOfOrNull { lo[it][1] } ?: Double.MAX_VALUE
-    val floor = maxOf(lowest, minOf(0.0, upright))
     return Bounds(
-        lo.minOf { it[0] }, floor, lo.minOf { it[2] },
+        lo.minOf { it[0] }, lo.minOf { it[1] }, lo.minOf { it[2] },
         hi.maxOf { it[0] }, hi.maxOf { it[1] }, hi.maxOf { it[2] },
     )
 }
@@ -71,9 +64,9 @@ fun Box3.corners(): Array<DoubleArray> {
     }
 }
 
-/** The smallest upright box around it, once tilted: min and max corner. */
-fun Box3.lo(): DoubleArray = if (!tilted) doubleArrayOf(x, y, z) else corners().let { c -> DoubleArray(3) { a -> c.minOf { it[a] } } }
-fun Box3.hi(): DoubleArray = if (!tilted) doubleArrayOf(x + w, y + h, z + d) else corners().let { c -> DoubleArray(3) { a -> c.maxOf { it[a] } } }
+/** The smallest upright box around it, once tilted and cut: min and max corner. */
+fun Box3.lo(): DoubleArray = if (!tilted && cuts.isEmpty()) doubleArrayOf(x, y, z) else solid().lo
+fun Box3.hi(): DoubleArray = if (!tilted && cuts.isEmpty()) doubleArrayOf(x + w, y + h, z + d) else solid().hi
 
 /** Outward normal of face [face] (index into [Scene.loops]) after the tilt. */
 fun Box3.normal(face: Int): DoubleArray = Scene.normals[face].let { turned(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
@@ -108,7 +101,7 @@ fun partColor(p: Part): Int {
     }
 }
 
-/** A face projected to the screen, far ones first. */
+/** A face projected to the screen, far ones first: [pts] are x, y pairs, 3 corners or more. */
 class Face(val pts: FloatArray, val depth: Float, val color: Int, val part: Int)
 
 object Scene {
@@ -161,9 +154,7 @@ object Scene {
         val boxes = plan.placed()
         val b = boxes.bounds() ?: return emptyList()
         val cam = Cam(b, v, rect)
-        val rn = normals.map { cam.rotN(it) }
         val out = ArrayList<Face>(boxes.size * 6 + 1)
-        val c = FloatArray(24)
 
         // floor slab, drawn first
         run {
@@ -178,29 +169,21 @@ object Scene {
         }
 
         val faceList = ArrayList<Face>()
+        val eye = DoubleArray(3) { cam.eye[it].toDouble() }
         for (pb in drawOrder(boxes, cam)) {
-            val bx = pb.box
-            val wc = bx.corners()
-            for (i in 0 until 8) cam.rot(wc[i][0].toFloat() - cam.cx, wc[i][1].toFloat() - cam.cy, wc[i][2].toFloat() - cam.cz, c, i * 3)
             val base = partColor(plan.parts[pb.part])
-            for (fi in 0 until 6) {
-                val loop = loops[fi]
-                var mx = 0f; var my = 0f; var mz = 0f
-                for (k in loop) { mx += c[k * 3]; my += c[k * 3 + 1]; mz += c[k * 3 + 2] }
-                mx /= 4; my /= 4; mz /= 4
-                val wn = if (bx.tilted) bx.normal(fi).let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat()) } else normals[fi]
-                val n = if (bx.tilted) cam.rotN(wn) else rn[fi]
-                val facing = n[0] * (0 - mx) + n[1] * (0 - my) + n[2] * (cam.dist - mz)
-                if (!v.xray && facing <= 0) continue
-                val lit = 0.62f + 0.38f * max(0f, wn[0] * light[0] + wn[1] * light[1] + wn[2] * light[2])
-                val col = Color.rgb(
-                    (Color.red(base) * lit).toInt().coerceIn(0, 255),
-                    (Color.green(base) * lit).toInt().coerceIn(0, 255),
-                    (Color.blue(base) * lit).toInt().coerceIn(0, 255),
-                )
-                val pts = FloatArray(8)
-                loop.forEachIndexed { j, k -> pts[j * 2] = cam.sx(c, k * 3); pts[j * 2 + 1] = cam.sy(c, k * 3) }
-                faceList += Face(pts, cam.dist - mz, col, pb.part)
+            for (f in pb.box.solid().faces) {
+                if (!v.xray && !f.facing(eye)) continue
+                val n = f.pts.size
+                val q = FloatArray(n * 3)
+                var mz = 0f
+                f.pts.forEachIndexed { k, p ->
+                    cam.rot(p[0].toFloat() - cam.cx, p[1].toFloat() - cam.cy, p[2].toFloat() - cam.cz, q, k * 3); mz += q[k * 3 + 2]
+                }
+                mz /= n
+                val pts = FloatArray(n * 2)
+                for (k in 0 until n) { pts[k * 2] = cam.sx(q, k * 3); pts[k * 2 + 1] = cam.sy(q, k * 3) }
+                faceList += Face(pts, cam.dist - mz, shade(base, f.normal), pb.part)
             }
         }
         out += faceList
@@ -217,11 +200,11 @@ object Scene {
         val n = boxes.size
         // screen bounding boxes
         val sb = Array(n) { i ->
-            val c = FloatArray(24)
-            val wc = boxes[i].box.corners()
-            for (k in 0 until 8) cam.rot(wc[k][0].toFloat() - cam.cx, wc[k][1].toFloat() - cam.cy, wc[k][2].toFloat() - cam.cz, c, k * 3)
+            val wc = boxes[i].box.solid().points
+            val c = FloatArray(wc.size * 3)
+            wc.forEachIndexed { k, p -> cam.rot(p[0].toFloat() - cam.cx, p[1].toFloat() - cam.cy, p[2].toFloat() - cam.cz, c, k * 3) }
             var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
-            for (k in 0 until 8) {
+            for (k in wc.indices) {
                 val x = cam.sx(c, k * 3); val y = cam.sy(c, k * 3)
                 x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
             }
@@ -309,7 +292,7 @@ object Scene {
         for (f in faces(plan, v, rect)) {
             path.reset()
             path.moveTo(f.pts[0], f.pts[1])
-            for (j in 1 until 4) path.lineTo(f.pts[j * 2], f.pts[j * 2 + 1])
+            for (j in 1 until f.pts.size / 2) path.lineTo(f.pts[j * 2], f.pts[j * 2 + 1])
             path.close()
             var col = f.color
             if (highlight != null && f.part == highlight) col = blend(col, Color.rgb(70, 140, 220), 0.55f)
@@ -336,8 +319,9 @@ object Scene {
 
     private fun inside(p: FloatArray, x: Float, y: Float): Boolean {
         var c = false
-        var j = 3
-        for (i in 0 until 4) {
+        val n = p.size / 2
+        var j = n - 1
+        for (i in 0 until n) {
             val xi = p[i * 2]; val yi = p[i * 2 + 1]; val xj = p[j * 2]; val yj = p[j * 2 + 1]
             if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c
             j = i

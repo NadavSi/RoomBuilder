@@ -8,6 +8,7 @@ import com.roombuilder.app.engine.BuildRequest
 import com.roombuilder.app.engine.Templates
 import com.roombuilder.app.model.Box3
 import com.roombuilder.app.model.BuildPlan
+import com.roombuilder.app.model.Cut
 import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.Part
 import com.roombuilder.app.model.Stock
@@ -56,7 +57,9 @@ class RenderPreview {
         val len = kotlin.math.hypot(rise, run)
         // stringer centre a little under the nosing line
         val cx = run / 2; val cy = rise / 2 - 120
-        val stringers = listOf(0.0, wide - t).map { z -> Box3(cx - len / 2, cy - 125, z, len, 250.0, t, tiltDeg = pitch, tiltAxis = 'z') }
+        val stringers = listOf(0.0, wide - t).map { z -> Box3(cx - len / 2, cy - 125, z, len, 250.0, t, tiltDeg = pitch, tiltAxis = 'z',
+            // plumb cut against the header's face, level cut under the top
+            cuts = listOf(Cut('x', run, keepBelow = true), Cut('y', rise, keepBelow = true))) }
         val treads = (0 until n).map { i -> Box3(i * going, (i + 1) * rise / (n + 1) - t, t, going, t, wide - 2 * t) }
         val header = Box3(run, rise - 200, 0.0, 70.0, 200.0, wide)
         val plan = BuildPlan("Stair", "", run, rise, wide, listOf(
