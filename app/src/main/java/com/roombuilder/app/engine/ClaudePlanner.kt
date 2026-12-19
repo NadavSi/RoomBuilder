@@ -70,6 +70,14 @@ ${woodList(s)}
             (back, z = 0) towards the front. Each box is its min corner (x_mm, y_mm, z_mm) and its size along
             each axis (w_mm along x, h_mm along y, d_mm along z). A box's three sizes must be the part's length,
             width and thickness in some order. Pieces must not overlap; touching is fine.
+            Sloped pieces (stair stringers, carriages, braces, handrails, raking legs) must be shown sloped,
+            never laid flat or upright: give the box as the piece lying level (its true length, width and
+            thickness), placed so its centre is the centre of the sloped piece, plus tilt_deg and tilt_axis. The
+            box turns about its own centre: tilt_axis "z" for a slope running left-right (positive tilt_deg raises
+            its right, +x, end), "x" for a slope running back-front (positive raises its front, +z, end). For
+            a stair the tilt is the pitch, atan(total rise / total going); the stringer runs from the floor at
+            the bottom step to the landing or upper floor, under or beside every tread. Leave tilt out for
+            level and upright pieces. In a sloped part's notes, give its angle and the plumb and level end cuts.
             Photos: marked lines are labelled L1, L2… with their lengths; the blue shape is the known-size
             reference; red freehand strokes are the user's rough sketch of what they want, which sets the
             layout and look but not the sizes. There may be several photos of the same space from different
@@ -234,7 +242,8 @@ ${woodList(s)}
                     .apply { if (pt.notes.isNotBlank()) put("notes", pt.notes) }
                     .put("boxes", JSONArray().apply {
                         pt.boxes.forEach { b -> put(JSONObject().put("x_mm", r(b.x)).put("y_mm", r(b.y)).put("z_mm", r(b.z))
-                            .put("w_mm", r(b.w)).put("h_mm", r(b.h)).put("d_mm", r(b.d))) }
+                            .put("w_mm", r(b.w)).put("h_mm", r(b.h)).put("d_mm", r(b.d))
+                            .apply { if (b.tilted) put("tilt_deg", Math.round(b.tiltDeg * 10) / 10.0).put("tilt_axis", b.tiltAxis.toString()) }) }
                     }))
             }
         })
@@ -261,7 +270,10 @@ ${woodList(s)}
             val boxes = p.optJSONArray("boxes").objects().mapNotNull { b ->
                 val v = listOf("x_mm", "y_mm", "z_mm", "w_mm", "h_mm", "d_mm").map { b.optDouble(it, Double.NaN) }
                 if (v.any { it.isNaN() } || v[3] <= 0 || v[4] <= 0 || v[5] <= 0) null
-                else Box3(v[0], v[1], v[2], v[3], v[4], v[5])
+                else {
+                    val tilt = b.optDouble("tilt_deg", 0.0).let { if (it.isNaN() || abs(it) < 0.5 || abs(it) > 89.5) 0.0 else it }
+                    Box3(v[0], v[1], v[2], v[3], v[4], v[5], tiltDeg = tilt, tiltAxis = if (b.optString("tilt_axis") == "x") 'x' else 'z')
+                }
             }.take(qty)
             val name = p.optString("name", "Part")
             // the 3D view must show the parts on the cut list, not something else
@@ -311,7 +323,14 @@ ${woodList(s)}
         fun arr(items: JSONObject) = JSONObject().put("type", "array").put("items", items)
 
         val boxKeys = listOf("x_mm", "y_mm", "z_mm", "w_mm", "h_mm", "d_mm")
-        val box = obj(boxKeys.associateWith { num() }, boxKeys)
+        val box = obj(
+            boxKeys.associateWith { num() } + mapOf(
+                "tilt_deg" to num().put("description", "Only for a sloped piece: degrees it is turned about its own centre."),
+                "tilt_axis" to JSONObject().put("type", "string").put("enum", JSONArray(listOf("x", "z")))
+                    .put("description", "z: slope runs left-right, positive raises the +x end. x: slope runs back-front, positive raises the +z end."),
+            ),
+            boxKeys,
+        )
         val part = obj(
             mapOf(
                 "name" to str(),

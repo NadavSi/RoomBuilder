@@ -53,6 +53,8 @@ import com.roombuilder.app.render.Blueprint
 import com.roombuilder.app.render.Scene
 import com.roombuilder.app.render.View3D
 import com.roombuilder.app.render.bounds
+import com.roombuilder.app.render.corners
+import com.roombuilder.app.render.hi
 import com.roombuilder.app.render.partColor
 import com.roombuilder.app.render.placed
 import kotlin.math.roundToInt
@@ -580,12 +582,11 @@ private fun FlatInRoomView(plan: BuildPlan, sheet: PhotoSheet, bitmap: ImageBitm
                     drawImage(bitmap, dstOffset = IntOffset.Zero, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
                     fun scr(p: P2) = Offset(p.x * s, p.y * s)
                     val cx = (b.minX + b.maxX) / 2
-                    boxes.sortedBy { it.box.z + it.box.d }.forEach { pb ->
-                        val q = pb.box
-                        val x0 = q.x - cx; val x1 = q.x + q.w - cx
-                        val y0 = q.y - b.minY; val y1 = q.y + q.h - b.minY
-                        val corners = listOf(project(x0, y0), project(x1, y0), project(x1, y1), project(x0, y1))
-                        if (corners.any { it == null }) return@forEach
+                    boxes.sortedBy { it.box.hi()[2] }.forEach { pb ->
+                        // the part's outline seen from the front: its corners' hull, so sloped parts show sloped
+                        val outline = Blueprint.hull(pb.box.corners().map { (it[0] - cx).toFloat() to (it[1] - b.floorY).toFloat() })
+                        val corners = outline.map { (x, y) -> project(x.toDouble(), y.toDouble()) }
+                        if (corners.size < 3 || corners.any { it == null }) return@forEach
                         val pts = corners.map { scr(it!!) }
                         val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
                         drawPath(path, Color(partColor(plan.parts[pb.part])).copy(alpha = opacity))

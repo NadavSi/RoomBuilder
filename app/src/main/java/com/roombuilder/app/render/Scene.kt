@@ -28,7 +28,12 @@ data class View3D(
 /** Every placed box of a plan, tagged with its part index (P-number − 1). */
 data class PlacedBox(val part: Int, val box: Box3)
 
-class Bounds(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double) {
+/**
+ * [floorY] is where the build stands: [minY], except that a tilted piece's lower corner may dip under
+ * the floor (y = 0) where its level cut will be, and that doesn't lower the floor.
+ */
+class Bounds(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double,
+             val floorY: Double = minY) {
     val w get() = maxX - minX
     val h get() = maxY - minY
     val d get() = maxZ - minZ
@@ -39,10 +44,43 @@ fun BuildPlan.placed(): List<PlacedBox> =
 
 fun List<PlacedBox>.bounds(): Bounds? {
     if (isEmpty()) return null
+    val lo = map { it.box.lo() }; val hi = map { it.box.hi() }
+    val minY = lo.minOf { it[1] }
+    val floor = if (minY < 0 && indices.all { lo[it][1] >= 0 || this[it].box.tilted }) 0.0 else minY
     return Bounds(
-        minOf { it.box.x }, minOf { it.box.y }, minOf { it.box.z },
-        maxOf { it.box.x + it.box.w }, maxOf { it.box.y + it.box.h }, maxOf { it.box.z + it.box.d },
+        lo.minOf { it[0] }, minY, lo.minOf { it[2] },
+        hi.maxOf { it[0] }, hi.maxOf { it[1] }, hi.maxOf { it[2] }, floor,
     )
+}
+
+/** A direction turned by the box's tilt (see [Box3]). */
+fun Box3.turned(dx: Double, dy: Double, dz: Double): DoubleArray {
+    if (!tilted) return doubleArrayOf(dx, dy, dz)
+    val c = cos(Math.toRadians(tiltDeg)); val s = sin(Math.toRadians(tiltDeg))
+    return if (tiltAxis == 'x') doubleArrayOf(dx, dz * s + dy * c, dz * c - dy * s)
+    else doubleArrayOf(dx * c - dy * s, dx * s + dy * c, dz)
+}
+
+/** The box's 8 corners after its tilt, mm; corner k has bit 0 = +x side, bit 1 = +y, bit 2 = +z. */
+fun Box3.corners(): Array<DoubleArray> {
+    val cx = x + w / 2; val cy = y + h / 2; val cz = z + d / 2
+    return Array(8) { k ->
+        val r = turned(if (k and 1 == 0) -w / 2 else w / 2, if (k and 2 == 0) -h / 2 else h / 2, if (k and 4 == 0) -d / 2 else d / 2)
+        doubleArrayOf(cx + r[0], cy + r[1], cz + r[2])
+    }
+}
+
+/** The smallest upright box around it, once tilted: min and max corner. */
+fun Box3.lo(): DoubleArray = if (!tilted) doubleArrayOf(x, y, z) else corners().let { c -> DoubleArray(3) { a -> c.minOf { it[a] } } }
+fun Box3.hi(): DoubleArray = if (!tilted) doubleArrayOf(x + w, y + h, z + d) else corners().let { c -> DoubleArray(3) { a -> c.maxOf { it[a] } } }
+
+/** Outward normal of face [face] (index into [Scene.loops]) after the tilt. */
+fun Box3.normal(face: Int): DoubleArray = Scene.normals[face].let { turned(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
+
+/** Whether [eye] (same coordinates, mm) sees face [face] from outside; [c] = [corners]. */
+fun Box3.facing(face: Int, eye: DoubleArray, c: Array<DoubleArray> = corners()): Boolean {
+    val n = normal(face); val k = Scene.loops[face][0]
+    return (eye[0] - c[k][0]) * n[0] + (eye[1] - c[k][1]) * n[1] + (eye[2] - c[k][2]) * n[2] > 0
 }
 
 /** The woods the 3D views colour parts by; the app keeps it in step with its settings. */
@@ -129,7 +167,7 @@ object Scene {
         // floor slab, drawn first
         run {
             val pad = max(b.w, b.d).toFloat() * 0.12f
-            val y = b.minY.toFloat() - cam.cy
+            val y = b.floorY.toFloat() - cam.cy
             val x0 = b.minX.toFloat() - cam.cx - pad; val x1 = b.maxX.toFloat() - cam.cx + pad
             val z0 = b.minZ.toFloat() - cam.cz - pad * 0.3f; val z1 = b.maxZ.toFloat() - cam.cz + pad
             val q = FloatArray(12)
@@ -141,20 +179,18 @@ object Scene {
         val faceList = ArrayList<Face>()
         for (pb in drawOrder(boxes, cam)) {
             val bx = pb.box
-            val xs = floatArrayOf(bx.x.toFloat() - cam.cx, (bx.x + bx.w).toFloat() - cam.cx)
-            val ys = floatArrayOf(bx.y.toFloat() - cam.cy, (bx.y + bx.h).toFloat() - cam.cy)
-            val zs = floatArrayOf(bx.z.toFloat() - cam.cz, (bx.z + bx.d).toFloat() - cam.cz)
-            for (i in 0 until 8) cam.rot(xs[i and 1], ys[(i shr 1) and 1], zs[(i shr 2) and 1], c, i * 3)
+            val wc = bx.corners()
+            for (i in 0 until 8) cam.rot(wc[i][0].toFloat() - cam.cx, wc[i][1].toFloat() - cam.cy, wc[i][2].toFloat() - cam.cz, c, i * 3)
             val base = partColor(plan.parts[pb.part])
             for (fi in 0 until 6) {
                 val loop = loops[fi]
                 var mx = 0f; var my = 0f; var mz = 0f
                 for (k in loop) { mx += c[k * 3]; my += c[k * 3 + 1]; mz += c[k * 3 + 2] }
                 mx /= 4; my /= 4; mz /= 4
-                val n = rn[fi]
+                val wn = if (bx.tilted) bx.normal(fi).let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat()) } else normals[fi]
+                val n = if (bx.tilted) cam.rotN(wn) else rn[fi]
                 val facing = n[0] * (0 - mx) + n[1] * (0 - my) + n[2] * (cam.dist - mz)
                 if (!v.xray && facing <= 0) continue
-                val wn = normals[fi]
                 val lit = 0.62f + 0.38f * max(0f, wn[0] * light[0] + wn[1] * light[1] + wn[2] * light[2])
                 val col = Color.rgb(
                     (Color.red(base) * lit).toInt().coerceIn(0, 255),
@@ -178,16 +214,11 @@ object Scene {
      */
     private fun drawOrder(boxes: List<PlacedBox>, cam: Cam): List<PlacedBox> {
         val n = boxes.size
-        val lo = Array(n) { i -> boxes[i].box.let { doubleArrayOf(it.x, it.y, it.z) } }
-        val hi = Array(n) { i -> boxes[i].box.let { doubleArrayOf(it.x + it.w, it.y + it.h, it.z + it.d) } }
         // screen bounding boxes
         val sb = Array(n) { i ->
             val c = FloatArray(24)
-            for (k in 0 until 8) cam.rot(
-                (if (k and 1 == 0) lo[i][0] else hi[i][0]).toFloat() - cam.cx,
-                (if (k and 2 == 0) lo[i][1] else hi[i][1]).toFloat() - cam.cy,
-                (if (k and 4 == 0) lo[i][2] else hi[i][2]).toFloat() - cam.cz, c, k * 3,
-            )
+            val wc = boxes[i].box.corners()
+            for (k in 0 until 8) cam.rot(wc[k][0].toFloat() - cam.cx, wc[k][1].toFloat() - cam.cy, wc[k][2].toFloat() - cam.cz, c, k * 3)
             var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
             for (k in 0 until 8) {
                 val x = cam.sx(c, k * 3); val y = cam.sy(c, k * 3)
@@ -204,8 +235,8 @@ object Scene {
      */
     fun backToFront(boxes: List<PlacedBox>, eye: DoubleArray, sb: Array<FloatArray>): List<Int> {
         val n = boxes.size
-        val lo = Array(n) { i -> boxes[i].box.let { doubleArrayOf(it.x, it.y, it.z) } }
-        val hi = Array(n) { i -> boxes[i].box.let { doubleArrayOf(it.x + it.w, it.y + it.h, it.z + it.d) } }
+        val lo = Array(n) { i -> boxes[i].box.lo() }
+        val hi = Array(n) { i -> boxes[i].box.hi() }
         val dist = DoubleArray(n) { i ->
             val dx = (lo[i][0] + hi[i][0]) / 2 - eye[0]; val dy = (lo[i][1] + hi[i][1]) / 2 - eye[1]; val dz = (lo[i][2] + hi[i][2]) / 2 - eye[2]
             dx * dx + dy * dy + dz * dz
@@ -254,9 +285,11 @@ object Scene {
     }
 
     /** A face's colour: the part's colour lit from the upper left, by the face's index in [normals]. */
-    fun shade(base: Int, face: Int): Int {
-        val wn = normals[face]
-        val lit = 0.62f + 0.38f * max(0f, wn[0] * light[0] + wn[1] * light[1] + wn[2] * light[2])
+    fun shade(base: Int, face: Int): Int = shade(base, normals[face].let { doubleArrayOf(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) })
+
+    /** The same for a face whose outward normal (unit, world) is [wn]. */
+    fun shade(base: Int, wn: DoubleArray): Int {
+        val lit = 0.62f + 0.38f * max(0f, (wn[0] * light[0] + wn[1] * light[1] + wn[2] * light[2]).toFloat())
         return Color.rgb(
             (Color.red(base) * lit).toInt().coerceIn(0, 255),
             (Color.green(base) * lit).toInt().coerceIn(0, 255),

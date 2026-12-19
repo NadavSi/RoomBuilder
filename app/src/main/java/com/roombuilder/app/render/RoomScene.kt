@@ -225,8 +225,8 @@ class RoomScene(
         boxes.bounds()?.let { b ->
             val pad = 40.0
             val sh = listOf(
-                scr(b.minX - pad, b.minY, b.minZ), scr(b.maxX + pad, b.minY, b.minZ),
-                scr(b.maxX + pad, b.minY, b.maxZ + pad), scr(b.minX - pad, b.minY, b.maxZ + pad),
+                scr(b.minX - pad, b.floorY, b.minZ), scr(b.maxX + pad, b.floorY, b.minZ),
+                scr(b.maxX + pad, b.floorY, b.maxZ + pad), scr(b.minX - pad, b.floorY, b.maxZ + pad),
             )
             if (sh.all { it != null }) {
                 path.moveTo(sh[0]!![0], sh[0]!![1]); for (k in 1 until 4) path.lineTo(sh[k]!![0], sh[k]!![1]); path.close()
@@ -235,8 +235,7 @@ class RoomScene(
         }
         val n = boxes.size
         val px = Array(n) { i ->
-            val q = boxes[i].box
-            Array(8) { k -> scr(if (k and 1 == 0) q.x else q.x + q.w, if (k and 2 == 0) q.y else q.y + q.h, if (k and 4 == 0) q.z else q.z + q.d) }
+            boxes[i].box.corners().map { c -> scr(c[0], c[1], c[2]) }.toTypedArray()
         }
         val sb = Array(n) { i ->
             val ps = px[i].filterNotNull()
@@ -251,19 +250,15 @@ class RoomScene(
         for (i in Scene.backToFront(boxes, eye, sb)) {
             if (px[i].any { it == null }) continue
             val q = boxes[i].box
+            val wc = q.corners()
             val base = partColor(plan.parts[boxes[i].part])
             for (fi in 0 until 6) {
-                val facing = when (fi) {
-                    0 -> eye[0] < q.x; 1 -> eye[0] > q.x + q.w
-                    2 -> eye[1] < q.y; 3 -> eye[1] > q.y + q.h
-                    4 -> eye[2] < q.z; else -> eye[2] > q.z + q.d
-                }
-                if (!facing) continue
+                if (!q.facing(fi, eye, wc)) continue
                 val loop = Scene.loops[fi]
                 path.reset()
                 loop.forEachIndexed { j, k -> val p = px[i][k]!!; if (j == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1]) }
                 path.close()
-                fill.color = Scene.shade(base, fi); fill.alpha = alpha
+                fill.color = Scene.shade(base, q.normal(fi)); fill.alpha = alpha
                 canvas.drawPath(path, fill)
                 canvas.drawPath(path, edge)
             }

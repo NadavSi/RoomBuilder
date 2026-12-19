@@ -22,10 +22,18 @@ data class Measurement(
 enum class Stock { SHEET, TIMBER }
 
 /**
- * Where one piece sits in the finished build, as an axis-aligned box.
- * x = left→right, y = floor→up, z = back (wall) → front. Min corner + size, mm.
+ * Where one piece sits in the finished build: a box, min corner + size in mm, with
+ * x = left→right, y = floor→up, z = back (wall) → front. A sloped piece (a stair stringer, a brace,
+ * a handrail) is that box tilted by [tiltDeg] about its own centre, around the [tiltAxis] ('z' or 'x'):
+ * about z, a positive tilt raises its right (+x) end; about x, it raises its front (+z) end.
+ * The sizes stay the piece's own, before tilting.
  */
-data class Box3(val x: Double, val y: Double, val z: Double, val w: Double, val h: Double, val d: Double)
+data class Box3(
+    val x: Double, val y: Double, val z: Double, val w: Double, val h: Double, val d: Double,
+    val tiltDeg: Double = 0.0, val tiltAxis: Char = 'z',
+) {
+    val tilted: Boolean get() = tiltDeg != 0.0
+}
 
 data class Part(
     val name: String,
@@ -376,7 +384,10 @@ object Json {
         put("material", p.material); put("stock", p.stock.name)
         put("grainLocked", p.grainLocked); put("notes", p.notes)
         put("boxes", JSONArray().apply {
-            p.boxes.forEach { b -> put(JSONArray(listOf(b.x, b.y, b.z, b.w, b.h, b.d))) }
+            // a tilted box adds its angle and axis (0 = x, 2 = z)
+            p.boxes.forEach { b ->
+                put(JSONArray(listOf(b.x, b.y, b.z, b.w, b.h, b.d) + if (b.tilted) listOf(b.tiltDeg, if (b.tiltAxis == 'x') 0.0 else 2.0) else emptyList()))
+            }
         })
     }
 
@@ -394,7 +405,8 @@ object Json {
             if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
                 val b = a.optJSONArray(i) ?: return@mapNotNull null
                 if (b.length() < 6) null
-                else Box3(b.optDouble(0), b.optDouble(1), b.optDouble(2), b.optDouble(3), b.optDouble(4), b.optDouble(5))
+                else Box3(b.optDouble(0), b.optDouble(1), b.optDouble(2), b.optDouble(3), b.optDouble(4), b.optDouble(5),
+                    tiltDeg = b.optDouble(6, 0.0), tiltAxis = if (b.optInt(7, 2) == 0) 'x' else 'z')
             }
         },
     )

@@ -3,6 +3,7 @@ package com.roombuilder.app.render
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import com.roombuilder.app.model.BuildPlan
@@ -50,7 +51,7 @@ object Blueprint {
         val headH = m + title.textSize + small.textSize * 2.2f
         val dimPad = 30f * ts
         // bays: the openings between full-height uprights (sides, dividers), dimensioned along the top
-        val uprights = boxes.map { it.box }.filter { it.h >= b.h * 0.6 && it.w <= 80 && it.d >= b.d * 0.4 }
+        val uprights = boxes.map { it.box }.filter { !it.tilted && it.h >= b.h * 0.6 && it.w <= 80 && it.d >= b.d * 0.4 }
             .map { it.x to it.x + it.w }.sortedBy { it.first }
             .fold(mutableListOf<Pair<Double, Double>>()) { acc, iv ->
                 if (acc.isNotEmpty() && iv.first <= acc.last().second + 1) acc[acc.lastIndex] = acc.last().first to maxOf(acc.last().second, iv.second)
@@ -75,37 +76,41 @@ object Blueprint {
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = st.line; strokeWidth = 1.2f * ts }
         val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = st.text; textSize = 11f * ts; typeface = Typeface.DEFAULT_BOLD }
 
-        fun rect(l: Float, t: Float, rr: Float, bb: Float) { c.drawRect(l, t, rr, bb, fill); c.drawRect(l, t, rr, bb, line) }
+        val path = Path()
+        /** A part's outline in one view: the hull of its corners, each mapped by [at] to the page. */
+        fun outline(q: com.roombuilder.app.model.Box3, at: (DoubleArray) -> Pair<Float, Float>) {
+            val h = hull(q.corners().map(at))
+            path.reset(); path.moveTo(h[0].first, h[0].second); for (k in 1 until h.size) path.lineTo(h[k].first, h[k].second); path.close()
+            c.drawPath(path, fill); c.drawPath(path, line)
+        }
 
         // FRONT: x right, y up; nearer (larger z) drawn last
-        boxes.sortedBy { it.box.z + it.box.d }.forEach { p ->
-            val q = p.box
-            rect(fx + (q.x - b.minX).toFloat() * s, fyBot - (q.y + q.h - b.minY).toFloat() * s,
-                fx + (q.x + q.w - b.minX).toFloat() * s, fyBot - (q.y - b.minY).toFloat() * s)
+        boxes.sortedBy { it.box.hi()[2] }.forEach { p ->
+            outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
         }
         // SIDE from the right: screen x runs front → back
-        boxes.sortedBy { it.box.x + it.box.w }.forEach { p ->
-            val q = p.box
-            rect(sx0 + (b.maxZ - (q.z + q.d)).toFloat() * s, fyBot - (q.y + q.h - b.minY).toFloat() * s,
-                sx0 + (b.maxZ - q.z).toFloat() * s, fyBot - (q.y - b.minY).toFloat() * s)
+        boxes.sortedBy { it.box.hi()[0] }.forEach { p ->
+            outline(p.box) { v -> sx0 + (b.maxZ - v[2]).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
         }
         // PLAN from above: back at the top, front at the bottom
-        boxes.sortedBy { it.box.y + it.box.h }.forEach { p ->
-            val q = p.box
-            rect(fx + (q.x - b.minX).toFloat() * s, pyTop + (q.z - b.minZ).toFloat() * s,
-                fx + (q.x + q.w - b.minX).toFloat() * s, pyTop + (q.z + q.d - b.minZ).toFloat() * s)
+        boxes.sortedBy { it.box.hi()[1] }.forEach { p ->
+            outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to pyTop + (v[2] - b.minZ).toFloat() * s }
         }
 
         // P-numbers on the front view, only where that part's front face is the visible one
-        boxes.forEach { p ->
+        val fronts = boxes.map { p -> hull(p.box.corners().map { it[0].toFloat() to it[1].toFloat() }) }
+        boxes.forEachIndexed { i, p ->
             val q = p.box
-            val cx = q.x + q.w / 2; val cy = q.y + q.h / 2; val front = q.z + q.d
-            val covered = boxes.any { o ->
-                o !== p && o.box.z + o.box.d > front + 0.5 &&
-                    cx > o.box.x && cx < o.box.x + o.box.w && cy > o.box.y && cy < o.box.y + o.box.h
+            val cx = q.x + q.w / 2; val cy = q.y + q.h / 2; val front = q.hi()[2]
+            val covered = boxes.indices.any { j ->
+                j != i && boxes[j].box.hi()[2] > front + 0.5 && inside(fronts[j], cx.toFloat(), cy.toFloat())
             }
-            if (covered) return@forEach
-            val wPx = q.w.toFloat() * s; val hPx = q.h.toFloat() * s
+            if (covered) return@forEachIndexed
+            // a part tilted about z keeps its own width and height in this view, turned
+            val (wPx, hPx) = when {
+                !q.tilted || q.tiltAxis == 'z' -> q.w.toFloat() * s to q.h.toFloat() * s
+                else -> q.w.toFloat() * s to (q.hi()[1] - q.lo()[1]).toFloat() * s
+            }
             val txt = "P${p.part + 1}"
             val tw = label.measureText(txt)
             if (tw < wPx - 6 * ts && label.textSize < hPx - 4 * ts) {
@@ -134,6 +139,34 @@ object Blueprint {
         vDim(c, fyTop, fyBot, fx - dimPad * 0.6f, fx, Units.num(b.h), dp, ts)
         hDim(c, sx0, sx0 + b.d.toFloat() * s, fyBot + dimPad * 0.6f, fyBot, Units.num(b.d), dp, ts)
         vDim(c, pyTop, pyTop + b.d.toFloat() * s, fx - dimPad * 0.6f, fx, Units.num(b.d), dp, ts)
+    }
+
+    /** Convex hull of [pts], anticlockwise (monotone chain). */
+    internal fun hull(pts: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+        val p = pts.distinct().sortedWith(compareBy({ it.first }, { it.second }))
+        if (p.size < 3) return p
+        fun cross(o: Pair<Float, Float>, a: Pair<Float, Float>, b: Pair<Float, Float>) =
+            (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first)
+        val h = ArrayList<Pair<Float, Float>>()
+        for (pass in 0..1) {
+            val start = h.size
+            for (q in if (pass == 0) p else p.reversed()) {
+                while (h.size >= start + 2 && cross(h[h.size - 2], h[h.size - 1], q) <= 0) h.removeAt(h.size - 1)
+                h += q
+            }
+            h.removeAt(h.size - 1)
+        }
+        return h
+    }
+
+    /** Whether (x, y) is strictly inside the anticlockwise convex polygon [poly]. */
+    private fun inside(poly: List<Pair<Float, Float>>, x: Float, y: Float): Boolean {
+        if (poly.size < 3) return false
+        for (k in poly.indices) {
+            val a = poly[k]; val b = poly[(k + 1) % poly.size]
+            if ((b.first - a.first) * (y - a.second) - (b.second - a.second) * (x - a.first) <= 0) return false
+        }
+        return true
     }
 
     private fun tick(c: Canvas, x: Float, y: Float, p: Paint, ts: Float) {

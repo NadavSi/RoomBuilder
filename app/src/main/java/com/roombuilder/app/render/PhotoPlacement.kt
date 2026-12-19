@@ -55,7 +55,7 @@ class PhotoPlacement(
      */
     fun toPlane(x: Double, y: Double, z: Double): DoubleArray {
         val bb = b ?: return doubleArrayOf(au, av, 0.0)
-        val xr = x - midX; val yr = y - bb.minY; val zr = z - bb.minZ - depth / 2
+        val xr = x - midX; val yr = y - bb.floorY; val zr = z - bb.minZ - depth / 2
         val m = rot
         val xt = m[0] * xr + m[1] * yr + m[2] * zr
         val yt = m[3] * xr + m[4] * yr + m[5] * zr
@@ -79,7 +79,7 @@ class PhotoPlacement(
         val xr = m[0] * xt + m[3] * yt + m[6] * zt
         val yr = m[1] * xt + m[4] * yt + m[7] * zt
         val zr = m[2] * xt + m[5] * yt + m[8] * zt
-        return doubleArrayOf(xr + midX, yr + bb.minY, zr + depth / 2 + bb.minZ)
+        return doubleArrayOf(xr + midX, yr + bb.floorY, zr + depth / 2 + bb.minZ)
     }
 
     private fun cam(x: Double, y: Double, z: Double): DoubleArray = toPlane(x, y, z).let { pose.toCamera(it[0], it[1], it[2]) }
@@ -92,7 +92,7 @@ class PhotoPlacement(
             doubleArrayOf(bb.minX - pad, bb.minZ), doubleArrayOf(bb.maxX + pad, bb.minZ),
             doubleArrayOf(bb.maxX + pad, bb.maxZ + pad), doubleArrayOf(bb.minX - pad, bb.maxZ + pad),
         )
-        return corners.map { (x, z) -> pose.pixel(cam(x, bb.minY, z)) ?: return null }
+        return corners.map { (x, z) -> pose.pixel(cam(x, bb.floorY, z)) ?: return null }
     }
 
     /** Visible faces, back to front, in photo pixels. Boxes reaching behind the camera are left out. */
@@ -100,10 +100,7 @@ class PhotoPlacement(
         if (b == null) return emptyList()
         val n = boxes.size
         val camCorners = Array(n) { i ->
-            val q = boxes[i].box
-            Array(8) { k ->
-                cam(if (k and 1 == 0) q.x else q.x + q.w, if (k and 2 == 0) q.y else q.y + q.h, if (k and 4 == 0) q.z else q.z + q.d)
-            }
+            boxes[i].box.corners().map { c -> cam(c[0], c[1], c[2]) }.toTypedArray()
         }
         val px = Array(n) { i -> camCorners[i].map { pose.pixel(it) } }
         val sb = Array(n) { i ->
@@ -116,17 +113,12 @@ class PhotoPlacement(
         for (i in Scene.backToFront(boxes, eye, sb)) {
             if (px[i].any { it == null }) continue
             val q = boxes[i].box
+            val wc = q.corners()
             val base = partColor(plan.parts[boxes[i].part])
             for (fi in 0 until 6) {
                 // a face shows when the camera is on its outward side
-                val n0 = Scene.normals[fi]
-                val facing = when (fi) {
-                    0 -> eye[0] < q.x; 1 -> eye[0] > q.x + q.w
-                    2 -> eye[1] < q.y; 3 -> eye[1] > q.y + q.h
-                    4 -> eye[2] < q.z; else -> eye[2] > q.z + q.d
-                }
-                if (!facing || n0.isEmpty()) continue
-                out += PhotoFace(Scene.loops[fi].map { px[i][it]!! }, Scene.shade(base, fi), boxes[i].part)
+                if (!q.facing(fi, eye, wc)) continue
+                out += PhotoFace(Scene.loops[fi].map { px[i][it]!! }, Scene.shade(base, q.normal(fi)), boxes[i].part)
             }
         }
         return out
