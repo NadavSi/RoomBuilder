@@ -130,3 +130,36 @@ class TiltTest {
         boxes.mapIndexed { i, b -> Part("P$i", 1, maxOf(b.w, b.h, b.d), 100.0, 40.0, "Pine timber", Stock.TIMBER, boxes = listOf(b)) },
         emptyList(), emptyList(), source = "claude")
 }
+
+/** The Design tab's size check, which reads a stair's width as across its treads. */
+class SizeCheckTest {
+    private fun stair(w: Double, d: Double, axis: Char?) = com.roombuilder.app.model.BuildPlan("Loft stair", "", w, 2500.0, d,
+        listOf(Part("Stringer", 1, 3900.0, 250.0, 40.0, "Pine timber", Stock.TIMBER,
+            boxes = if (axis == null) emptyList() else listOf(Box3(0.0, 0.0, 0.0, 3900.0, 250.0, 40.0, tiltDeg = 40.0, tiltAxis = axis)))),
+        emptyList(), emptyList(), source = "claude")
+
+    @Test fun aStairRunningLeftRightIsMeasuredAcrossItsTreads() {
+        val plan = stair(2990.0, 890.0, 'z')
+        // the Sahar case: 89 cm wide asked for, 299 cm overall width because it runs along x
+        assertTrue(com.roombuilder.app.engine.SizeCheck.mismatches(plan, 890.0, null, null, "staircase to the loft").isEmpty())
+        // a run of 3 m asked for as depth matches too
+        assertTrue(com.roombuilder.app.engine.SizeCheck.mismatches(plan, 890.0, 2500.0, 3000.0, "staircase").isEmpty())
+        // a stair really too wide is still caught, named for what it is
+        val off = com.roombuilder.app.engine.SizeCheck.mismatches(stair(2990.0, 1200.0, 'z'), 890.0, null, null, "stairs")
+        assertEquals(listOf("width across the treads"), off.map { it.first })
+        assertEquals(1200.0, off[0].third, 0.0)
+    }
+
+    @Test fun aStairRunningBackToFrontKeepsTheUsualSides() {
+        assertTrue(com.roombuilder.app.engine.SizeCheck.mismatches(stair(890.0, 2990.0, 'x'), 890.0, null, 3000.0, "stair").isEmpty())
+        // no sloped parts: the longer side is the run
+        assertTrue(com.roombuilder.app.engine.SizeCheck.mismatches(stair(2990.0, 890.0, null), 890.0, null, null, "stair").isEmpty())
+    }
+
+    @Test fun otherBuildsAreCheckedAsBefore() {
+        val plan = stair(2990.0, 890.0, 'z').copy(title = "Bookcase")
+        val off = com.roombuilder.app.engine.SizeCheck.mismatches(plan, 890.0, null, null, "bookcase", "Ladder shelf")
+        assertEquals(listOf("width"), off.map { it.first })
+        assertEquals(2990.0, off[0].third, 0.0)
+    }
+}

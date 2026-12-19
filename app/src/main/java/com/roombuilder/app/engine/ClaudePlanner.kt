@@ -62,6 +62,10 @@ ${woodList(s)}
               thickness_mm are the section).
             - No part may exceed one sheet; split big panels and say where the joint goes.
             - The build must fit the given overall size. Leave fitting clearance where it is built into a recess.
+            - For a staircase or flight of steps, the width asked for is the stair's width across the treads and the
+              depth is the length of its run (the going), whichever way it runs in the space. Overall width_mm and
+              depth_mm are still the build's extent along x and z, so a stair running left-right has the run as its
+              overall width_mm and the stair width as its depth_mm.
             - Include drawer runners, hinges, screws (with sizes), wall fixings, edge banding, glue as needed.
             - Add a warning for anything unsafe or that needs a professional (electrics, structural walls, gas).
             - Tall or heavy furniture must be fixed to the wall.

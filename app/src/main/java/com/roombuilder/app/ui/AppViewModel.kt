@@ -391,11 +391,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Says so when the plan came out a different size from the one asked for in the Design tab. */
     private fun sizeCheck(p: com.roombuilder.app.model.Project, plan: BuildPlan): String? {
-        val off = listOfNotNull(
-            p.buildWidthMm?.let { Triple("width", it, plan.widthMm) },
-            p.buildHeightMm?.let { Triple("height", it, plan.heightMm) },
-            p.buildDepthMm?.let { Triple("depth", it, plan.depthMm) },
-        ).filter { (_, want, got) -> kotlin.math.abs(want - got) > maxOf(20.0, want * 0.03) }
+        val off = com.roombuilder.app.engine.SizeCheck.mismatches(plan, p.buildWidthMm, p.buildHeightMm, p.buildDepthMm, p.idea, p.name)
         if (off.isEmpty()) return null
         return "You asked for " + off.joinToString(", ") { (n, want, got) -> "$n ${Units.fmt(want)} but the plan's is ${Units.fmt(got)}" } +
             ". Use Change the plan to put it right."
