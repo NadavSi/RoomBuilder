@@ -25,6 +25,8 @@ object PlanRouter {
         forceTemplateId: String? = null,
         athenaUrl: String = "",
         athenaToken: String = "",
+        /** Think longer over it (through Athena). */
+        careful: Boolean = false,
         onStatus: (String) -> Unit = {},
     ): PlanResult {
         if (req.idea.isBlank() && forceTemplateId == null) return PlanResult.Error("Describe what you want to build first.")
@@ -46,7 +48,7 @@ object PlanRouter {
         var note: String? = null
         if (paired) {
             try {
-                return PlanResult.Ok(AthenaPlanner(athenaUrl, athenaToken, model).plan(req, onStatus))
+                return PlanResult.Ok(AthenaPlanner(athenaUrl, athenaToken, model, if (careful) "high" else "medium").plan(req, onStatus))
             } catch (e: AthenaUnavailable) {
                 if (apiKey.isBlank()) return PlanResult.Error("${e.message} Add an API key in Settings to plan without Athena.")
                 note = "Athena couldn't plan it (${e.message?.trimEnd('.')}), so your API key was used."

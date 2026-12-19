@@ -56,6 +56,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("askedNotify", false)
         set(v) = prefs.edit().putBoolean("askedNotify", v).apply()
 
+    /** Whether Claude thinks longer over a design ("high" effort through Athena): slower, for tricky builds. */
+    var carefulDesign: Boolean
+        get() = prefs.getBoolean("carefulDesign", false)
+        set(v) = prefs.edit().putBoolean("carefulDesign", v).apply()
+
     var model: String
         get() = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(v) = prefs.edit().putString("model", v.trim().ifEmpty { DEFAULT_MODEL }).apply()

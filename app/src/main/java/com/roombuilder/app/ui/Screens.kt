@@ -755,11 +755,31 @@ private enum class Designer(val label: String, val detail: String) {
     CLAUDE("Claude", "Always designs with Claude: through Athena on your subscription when paired, otherwise with your API key. Your photos are sent too."),
 }
 
+/** How long Claude thinks over a design. */
+@Composable
+private fun ThinkingPanel(vm: AppViewModel) {
+    var careful by remember { mutableStateOf(vm.settings.carefulDesign) }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SectionTitle("Think longer")
+                Hint(if (careful) "Claude thinks harder over each design. Better for tricky builds, but it can take 10–20 minutes."
+                    else "Designs usually take a few minutes. Turn on for tricky builds; it can then take 10–20 minutes.")
+            }
+            Switch(checked = careful, onCheckedChange = { careful = it; vm.settings.carefulDesign = it })
+        }
+        Hint("Through Athena only.", Modifier.padding(top = 4.dp))
+    }
+}
+
 /** Fine-tuning a plan in words: what's wrong with it, and Claude revises the whole plan to match. */
 @Composable
 private fun ChangePanel(vm: AppViewModel) {
     val p = vm.project
-    var text by rememberSaveable(p.id) { mutableStateOf("") }
+    // what's typed is kept with the project until the change is made, so a failed one needn't be retyped
+    var text by remember(p.id) { mutableStateOf(p.pendingChange) }
+    // a change made elsewhere (it succeeded and was cleared) shows here too
+    LaunchedEffect(p.pendingChange) { if (p.pendingChange.isEmpty() && !vm.busy) text = "" }
     val suggestions = remember(p.measurements) {
         p.measurements.filter { it.note != "reference size" }.map { m ->
             "Make it reach ${m.label.lowercase()}: ${Units.fmt(m.mm)}"
@@ -776,12 +796,12 @@ private fun ChangePanel(vm: AppViewModel) {
         Hint("Say what's wrong or what to change; Claude revises the whole plan and keeps the rest.")
         Spacer(Modifier.height(8.dp))
         ComboField(
-            value = text, onValueChange = { text = it }, label = "What should change?", options = suggestions, singleLine = false,
+            value = text, onValueChange = { text = it; vm.setPendingChange(it) }, label = "What should change?", options = suggestions, singleLine = false,
             placeholder = "e.g. The top step must reach the bunk ledge at 150 cm",
         )
         Spacer(Modifier.height(8.dp))
         Button(
-            onClick = { vm.refine(text); text = "" },
+            onClick = { vm.refine(text) },
             enabled = !vm.busy && text.isNotBlank() && vm.claudeReady,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
         ) { Text("Change it") }
@@ -1331,6 +1351,7 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
                 }
             }
             item { AthenaPanel(vm) }
+            item { ThinkingPanel(vm) }
             item {
                 Panel {
                     SectionTitle("Claude API key", if (vm.settings.athenaToken.isNotBlank()) "if Athena can't" else null)

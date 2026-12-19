@@ -454,9 +454,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Asks Claude to change the current plan as the user describes. */
+    /** Keeps what's typed in the change box with the project, until the change is made. */
+    fun setPendingChange(text: String) { if (text != project.pendingChange) update { it.copy(pendingChange = text) } }
+
     fun refine(change: String) {
         val prev = project.plan ?: return
         if (change.isBlank()) return
+        setPendingChange(change)
         generate(forceClaude = true, previous = prev, change = change.trim())
     }
 
@@ -489,7 +493,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             setJob(p.id, if (forceClaude || templateId == null) "Working on it…" else null)
             val r = try {
                 planner?.invoke(req) ?: PlanRouter.generate(req, settings.apiKey, settings.model, forceClaude, templateId,
-                    athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken) { msg ->
+                    athenaUrl = settings.athenaUrl, athenaToken = settings.athenaToken, careful = settings.carefulDesign) { msg ->
                     viewModelScope.launch(Dispatchers.Main) { if (p.id in jobs) setJob(p.id, msg) }
                 }
             } catch (e: Exception) {
@@ -504,7 +508,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val note = listOfNotNull(r.note, sizeCheck(p, r.plan)).joinToString(" ").ifEmpty { null }
                     val saved = updateProject(p.id) {
                         it.copy(plan = r.plan, name = if (it.name.startsWith("Project ")) r.plan.title else it.name,
-                            changes = if (change.isNotBlank()) it.changes + change else emptyList())
+                            changes = if (change.isNotBlank()) it.changes + change else emptyList(),
+                            // made, so the typed change is done with (unless it was edited meanwhile)
+                            pendingChange = if (it.pendingChange.trim() == change.trim()) "" else it.pendingChange)
                     }
                     if (!saved) return@launch
                     if (open) {

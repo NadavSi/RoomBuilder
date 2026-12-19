@@ -95,6 +95,29 @@ class DesignOwnerTest {
         assertEquals("Wardrobe", wardrobe.name)
     }
 
+    @Test fun aTypedChangeIsKeptUntilItIsMade() {
+        val vm = AppViewModel(ctx)
+        vm.projectFromIdea("bookcase")
+        val plan = Templates.match("bookcase")!!.build(com.roombuilder.app.engine.BuildRequest(
+            "bookcase", 900.0, 2000.0, 300.0, emptyList(), vm.materials))
+        vm.update { it.copy(plan = plan) }; vm.save()
+
+        // it fails: the text stays, on disk too
+        vm.planner = { PlanResult.Error("Athena took too long.") }
+        vm.refine("Add one more shelf")
+        waitFor { vm.error != null && !vm.busy }
+        assertEquals("Add one more shelf", vm.project.pendingChange)
+        assertEquals("Add one more shelf", vm.projects.first { it.id == vm.project.id }.pendingChange)
+        assertTrue(vm.project.changes.isEmpty())
+
+        // tried again, it works: the text is done with and the change is listed
+        vm.planner = { PlanResult.Ok(plan) }
+        vm.refine(vm.project.pendingChange)
+        waitFor { !vm.busy && vm.project.changes.isNotEmpty() }
+        assertEquals("", vm.project.pendingChange)
+        assertEquals(listOf("Add one more shelf"), vm.project.changes)
+    }
+
     @Test fun aDesignFinishedInTheOpenProjectStaysThere() {
         val vm = AppViewModel(ctx)
         vm.planner = { PlanResult.Error("Claude is busy") }

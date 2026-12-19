@@ -17,13 +17,15 @@ class AthenaUnavailable(message: String) : IOException(message)
  * an API key. The same prompt and photos as the API; Athena answers with the filled-in plan. A plan
  * takes minutes, so it's a job: post it, then ask every few seconds until it's done.
  */
-class AthenaPlanner(private val baseUrl: String, private val token: String, private val model: String) {
+class AthenaPlanner(private val baseUrl: String, private val token: String, private val model: String,
+                    /** How hard Claude thinks: "medium" is minutes, "high" can be a quarter of an hour. */
+                    private val effort: String = "medium") {
 
     suspend fun plan(req: BuildRequest, onStatus: (String) -> Unit = {}): BuildPlan = withContext(Dispatchers.IO) {
         val planner = ClaudePlanner("", model)
         val pr = planner.prompt(req, viaTool = false)
         val body = JSONObject()
-            .put("system", pr.system).put("content", pr.content).put("schema", pr.schema).put("model", alias(model))
+            .put("system", pr.system).put("content", pr.content).put("schema", pr.schema).put("model", alias(model)).put("effort", effort)
         onStatus("Sending to Athena…")
         val started = call("POST", "/auth/roombuilder/plan", body, readTimeout = 120_000)
         val job = started.optString("job").ifEmpty { throw AthenaUnavailable("Athena didn't start the plan.") }
@@ -44,7 +46,8 @@ class AthenaPlanner(private val baseUrl: String, private val token: String, priv
                 "failed" -> throw AthenaUnavailable(st.optString("error", "Athena couldn't make the plan."))
                 else -> onStatus("Claude is drawing up the plan through Athena… ${secs / 60}:${"%02d".format(secs % 60)}")
             }
-            if (secs > 18 * 60) throw AthenaUnavailable("Athena took too long.")
+            // Athena gives up at 20 minutes; a little longer here so its own answer gets through
+            if (secs > 22 * 60) throw AthenaUnavailable("Athena took too long.")
         }
         @Suppress("UNREACHABLE_CODE") throw IllegalStateException()
     }

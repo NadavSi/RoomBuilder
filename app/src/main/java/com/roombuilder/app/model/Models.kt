@@ -283,6 +283,8 @@ data class Project(
     val photos: List<PhotoSheet> = emptyList(),
     /** Changes asked of the current plan, oldest first; cleared when the plan is made afresh. */
     val changes: List<String> = emptyList(),
+    /** A change typed in but not made yet: kept until it succeeds, so a failed or slow one needn't be retyped. */
+    val pendingChange: String = "",
     /** The 3D room view's room, once the user has set it up; null until then. */
     val room: RoomSettings? = null,
     /** Pictures of things to copy or take ideas from, for the design. */
@@ -301,6 +303,7 @@ object Json {
         p.buildHeightMm?.let { put("buildHeightMm", it) }
         p.buildDepthMm?.let { put("buildDepthMm", it) }
         if (p.changes.isNotEmpty()) put("changes", JSONArray(p.changes))
+        if (p.pendingChange.isNotBlank()) put("pendingChange", p.pendingChange)
         p.plan?.let { put("plan", plan(it)) }
         put("photos", JSONArray().apply { p.photos.forEach { put(photo(it)) } })
         if (p.inspiration.isNotEmpty()) put("inspiration", JSONArray().apply {
@@ -326,6 +329,7 @@ object Json {
         buildHeightMm = o.optDoubleOrNull("buildHeightMm"),
         buildDepthMm = o.optDoubleOrNull("buildDepthMm"),
         changes = o.optJSONArray("changes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+        pendingChange = o.optString("pendingChange", ""),
         plan = o.optJSONObject("plan")?.let { plan(it) },
         photos = o.optJSONArray("photos").objects().mapNotNull { runCatching { photo(it) }.getOrNull() },
         inspiration = o.optJSONArray("inspiration").objects().mapNotNull { i ->

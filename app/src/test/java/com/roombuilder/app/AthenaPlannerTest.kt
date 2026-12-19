@@ -86,9 +86,16 @@ class AthenaPlannerTest {
         assertEquals(null, r.note)
         val s = sent!!
         assertEquals("opus", s.getString("model"))
+        // quicker thinking unless asked for more
+        assertEquals("medium", s.getString("effort"))
         assertEquals("object", s.getJSONObject("schema").getString("type"))
         // Claude Code fills the schema in; it isn't told about a tool it doesn't have
         assertTrue(!s.getString("system").contains("submit_plan"))
+    }
+
+    @Test fun thinkingLongerIsAskedFor() = runBlocking {
+        PlanRouter.generate(request(), apiKey = "", model = "claude-opus-5-5", forceClaude = true, athenaUrl = base, athenaToken = "tok", careful = true)
+        assertEquals("high", sent!!.getString("effort"))
     }
 
     @Test fun noAthenaAndNoKeySaysSo() = runBlocking {
