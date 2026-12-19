@@ -29,11 +29,10 @@ data class View3D(
 data class PlacedBox(val part: Int, val box: Box3)
 
 /**
- * [floorY] is where the build stands: [minY], except that a tilted piece's lower corner may dip under
- * the floor (y = 0) where its level cut will be, and that doesn't lower the floor.
+ * The space a build takes. [minY] is where it stands: a tilted piece's lower corner may dip under the
+ * floor (y = 0) where its level cut will be, and that counts neither toward the floor nor the height.
  */
-class Bounds(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double,
-             val floorY: Double = minY) {
+class Bounds(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double) {
     val w get() = maxX - minX
     val h get() = maxY - minY
     val d get() = maxZ - minZ
@@ -45,11 +44,13 @@ fun BuildPlan.placed(): List<PlacedBox> =
 fun List<PlacedBox>.bounds(): Bounds? {
     if (isEmpty()) return null
     val lo = map { it.box.lo() }; val hi = map { it.box.hi() }
-    val minY = lo.minOf { it[1] }
-    val floor = if (minY < 0 && indices.all { lo[it][1] >= 0 || this[it].box.tilted }) 0.0 else minY
+    // the floor is y = 0, or the lowest upright piece if one stands below it; tilted pieces don't lower it
+    val lowest = lo.minOf { it[1] }
+    val upright = indices.filter { !this[it].box.tilted }.minOfOrNull { lo[it][1] } ?: Double.MAX_VALUE
+    val floor = maxOf(lowest, minOf(0.0, upright))
     return Bounds(
-        lo.minOf { it[0] }, minY, lo.minOf { it[2] },
-        hi.maxOf { it[0] }, hi.maxOf { it[1] }, hi.maxOf { it[2] }, floor,
+        lo.minOf { it[0] }, floor, lo.minOf { it[2] },
+        hi.maxOf { it[0] }, hi.maxOf { it[1] }, hi.maxOf { it[2] },
     )
 }
 
@@ -167,7 +168,7 @@ object Scene {
         // floor slab, drawn first
         run {
             val pad = max(b.w, b.d).toFloat() * 0.12f
-            val y = b.floorY.toFloat() - cam.cy
+            val y = b.minY.toFloat() - cam.cy
             val x0 = b.minX.toFloat() - cam.cx - pad; val x1 = b.maxX.toFloat() - cam.cx + pad
             val z0 = b.minZ.toFloat() - cam.cz - pad * 0.3f; val z1 = b.maxZ.toFloat() - cam.cz + pad
             val q = FloatArray(12)

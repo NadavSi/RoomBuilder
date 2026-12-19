@@ -55,7 +55,7 @@ class PhotoPlacement(
      */
     fun toPlane(x: Double, y: Double, z: Double): DoubleArray {
         val bb = b ?: return doubleArrayOf(au, av, 0.0)
-        val xr = x - midX; val yr = y - bb.floorY; val zr = z - bb.minZ - depth / 2
+        val xr = x - midX; val yr = y - bb.minY; val zr = z - bb.minZ - depth / 2
         val m = rot
         val xt = m[0] * xr + m[1] * yr + m[2] * zr
         val yt = m[3] * xr + m[4] * yr + m[5] * zr
@@ -79,7 +79,7 @@ class PhotoPlacement(
         val xr = m[0] * xt + m[3] * yt + m[6] * zt
         val yr = m[1] * xt + m[4] * yt + m[7] * zt
         val zr = m[2] * xt + m[5] * yt + m[8] * zt
-        return doubleArrayOf(xr + midX, yr + bb.floorY, zr + depth / 2 + bb.minZ)
+        return doubleArrayOf(xr + midX, yr + bb.minY, zr + depth / 2 + bb.minZ)
     }
 
     private fun cam(x: Double, y: Double, z: Double): DoubleArray = toPlane(x, y, z).let { pose.toCamera(it[0], it[1], it[2]) }
@@ -92,7 +92,7 @@ class PhotoPlacement(
             doubleArrayOf(bb.minX - pad, bb.minZ), doubleArrayOf(bb.maxX + pad, bb.minZ),
             doubleArrayOf(bb.maxX + pad, bb.maxZ + pad), doubleArrayOf(bb.minX - pad, bb.maxZ + pad),
         )
-        return corners.map { (x, z) -> pose.pixel(cam(x, bb.floorY, z)) ?: return null }
+        return corners.map { (x, z) -> pose.pixel(cam(x, bb.minY, z)) ?: return null }
     }
 
     /** Visible faces, back to front, in photo pixels. Boxes reaching behind the camera are left out. */

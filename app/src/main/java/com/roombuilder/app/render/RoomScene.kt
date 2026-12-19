@@ -225,8 +225,8 @@ class RoomScene(
         boxes.bounds()?.let { b ->
             val pad = 40.0
             val sh = listOf(
-                scr(b.minX - pad, b.floorY, b.minZ), scr(b.maxX + pad, b.floorY, b.minZ),
-                scr(b.maxX + pad, b.floorY, b.maxZ + pad), scr(b.minX - pad, b.floorY, b.maxZ + pad),
+                scr(b.minX - pad, b.minY, b.minZ), scr(b.maxX + pad, b.minY, b.minZ),
+                scr(b.maxX + pad, b.minY, b.maxZ + pad), scr(b.minX - pad, b.minY, b.maxZ + pad),
             )
             if (sh.all { it != null }) {
                 path.moveTo(sh[0]!![0], sh[0]!![1]); for (k in 1 until 4) path.lineTo(sh[k]!![0], sh[k]!![1]); path.close()

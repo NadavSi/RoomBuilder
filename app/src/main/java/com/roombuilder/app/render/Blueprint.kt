@@ -84,6 +84,10 @@ object Blueprint {
             c.drawPath(path, fill); c.drawPath(path, line)
         }
 
+        // Front and side views end at the floor: a sloped piece's corner that dips below it is cut off
+        // there (its level cut), so it doesn't run into the dimensions.
+        c.save()
+        c.clipRect(r.left, r.top, r.right, fyBot + line.strokeWidth / 2)
         // FRONT: x right, y up; nearer (larger z) drawn last
         boxes.sortedBy { it.box.hi()[2] }.forEach { p ->
             outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
@@ -92,6 +96,7 @@ object Blueprint {
         boxes.sortedBy { it.box.hi()[0] }.forEach { p ->
             outline(p.box) { v -> sx0 + (b.maxZ - v[2]).toFloat() * s to fyBot - (v[1] - b.minY).toFloat() * s }
         }
+        c.restore()
         // PLAN from above: back at the top, front at the bottom
         boxes.sortedBy { it.box.hi()[1] }.forEach { p ->
             outline(p.box) { v -> fx + (v[0] - b.minX).toFloat() * s to pyTop + (v[2] - b.minZ).toFloat() * s }

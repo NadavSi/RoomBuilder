@@ -67,12 +67,14 @@ class TiltTest {
     @Test fun aStringerDippingUnderTheFloorDoesntLowerIt() {
         // a stringer whose lower corner pokes below y = 0, with a tread on the floor
         val low = stringer.copy(y = 300.0)
+        assertTrue(low.corners().minOf { it[1] } < 0)
         val b = plan(listOf(low, Box3(0.0, 0.0, 40.0, 250.0, 40.0, 800.0))).placed().bounds()!!
-        assertTrue(b.minY < 0)
-        assertEquals(0.0, b.floorY, 0.0)
+        assertEquals(0.0, b.minY, 0.0)
+        // so the overall height is from the floor to the top, not from the dipped corner
+        assertEquals(low.corners().maxOf { it[1] }, b.h, 1e-9)
         // an upright part below the floor still sets it
         val down = plan(listOf(low, Box3(0.0, -50.0, 40.0, 250.0, 40.0, 800.0))).placed().bounds()!!
-        assertEquals(down.minY, down.floorY, 0.0)
+        assertEquals(-50.0, down.minY, 0.0)
     }
 
     @Test fun facingFollowsTheTilt() {
