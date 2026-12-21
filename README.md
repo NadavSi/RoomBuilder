@@ -12,7 +12,7 @@ Room Builder is an Android app. You photograph a space and draw measurements on 
 - **A hardware list**: screws with sizes, hinges, shelf pins, rails, brackets, wall fixings and edge-banding metres.
 - **Step-by-step build instructions.**
 - **PDF and text export**, plus saved projects.
-- **A printed materials list** in English or Hebrew: tables of the wood and hardware to buy and every part to cut, then a to-scale drawing of the cuts on each sheet and timber length (Share → Print materials list…; print it or share it as a PDF). In Hebrew, part names are translated too; a name the app doesn't know stays in English.
+- **A printed materials list** in English or Hebrew: tables of the wood and hardware to buy and every part to cut, then a to-scale drawing of the cuts on each sheet and timber length (Share → Print materials list…; print it or share it as a PDF). In Hebrew, part names, notes, hardware and woods are translated too: the templates' own words on the phone, and anything else (Claude's names and notes, your own woods) by Claude when you print, through Athena or your API key. The translations are kept, so printing again needs no new request; without Claude those words stay in English.
 
 Plans come from two sources:
 

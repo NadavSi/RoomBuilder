@@ -68,7 +68,6 @@ import com.roombuilder.app.ar.ArMeasureScreen
 import com.roombuilder.app.ar.MEASURE_LABELS
 import com.roombuilder.app.engine.Templates
 import com.roombuilder.app.export.Exporter
-import com.roombuilder.app.export.MaterialsPrint
 import com.roombuilder.app.export.PrintLang
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.LengthUnit
@@ -603,9 +602,23 @@ fun EditorScreen(vm: AppViewModel) {
     )
     if (rename) RenameDialog(p.name, onDone = { vm.rename(p, it); rename = false }, onDismiss = { rename = false })
     if (moveDesign) MoveDesignDialog(vm, p, onDismiss = { moveDesign = false })
+    vm.printStatus?.let { status ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Materials list") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text(status)
+                }
+            },
+            confirmButton = {},
+        )
+    }
     if (printMaterials) PrintMaterialsDialog(
-        onPrint = { lang -> printMaterials = false; vm.save(); MaterialsPrint.print(context, vm.project, vm.cutPlan, vm.materials, lang) },
-        onShare = { lang -> printMaterials = false; vm.save(); MaterialsPrint.share(context, vm.project, vm.cutPlan, vm.materials, lang) },
+        onPrint = { lang -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = false) },
+        onShare = { lang -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = true) },
         onDismiss = { printMaterials = false },
     )
     if (confirmDelete) AlertDialog(
@@ -1418,6 +1431,9 @@ private fun PrintMaterialsDialog(onPrint: (PrintLang) -> Unit, onShare: (PrintLa
         text = {
             Column {
                 Text("The wood and hardware to buy and every part to cut, as tables, with a drawing of the cuts on each sheet and timber length.")
+                Spacer(Modifier.height(6.dp))
+                Text("In Hebrew, words of the plan the app has no Hebrew for (Claude's names and notes, your own woods) are translated by Claude first.",
+                    style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
                 Text("Language", style = MaterialTheme.typography.titleSmall)
                 PrintLang.entries.forEach { l ->

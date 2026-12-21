@@ -4,6 +4,7 @@ import com.roombuilder.app.model.BuildPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -21,14 +22,29 @@ class AthenaPlanner(private val baseUrl: String, private val token: String, priv
                     /** How hard Claude thinks: "medium" is minutes, "high" can be a quarter of an hour. */
                     private val effort: String = "medium") {
 
-    suspend fun plan(req: BuildRequest, onStatus: (String) -> Unit = {}): BuildPlan = withContext(Dispatchers.IO) {
+    suspend fun plan(req: BuildRequest, onStatus: (String) -> Unit = {}): BuildPlan {
         val planner = ClaudePlanner("", model)
         val pr = planner.prompt(req, viaTool = false)
-        val body = JSONObject()
-            .put("system", pr.system).put("content", pr.content).put("schema", pr.schema).put("model", alias(model)).put("effort", effort)
         onStatus("Sending to Athena…")
+        val plan = structured(pr.system, pr.content, pr.schema, alias(model), effort, "Athena couldn't make the plan.") { secs ->
+            onStatus("Claude is drawing up the plan through Athena… ${secs / 60}:${"%02d".format(secs % 60)}")
+        }
+        return planner.parse(plan, req)
+    }
+
+    /**
+     * Has Claude on Athena answer [content] in the shape of [schema], as a job: post it, then ask every few
+     * seconds until it's done. [onWait] hears the seconds so far. Each request counts towards the phone's
+     * plans for the day.
+     */
+    suspend fun structured(
+        system: String, content: JSONArray, schema: JSONObject, model: String, effort: String,
+        failed: String, onWait: (Long) -> Unit = {},
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("system", system).put("content", content).put("schema", schema).put("model", model).put("effort", effort)
         val started = call("POST", "/auth/roombuilder/plan", body, readTimeout = 120_000)
-        val job = started.optString("job").ifEmpty { throw AthenaUnavailable("Athena didn't start the plan.") }
+        val job = started.optString("job").ifEmpty { throw AthenaUnavailable("Athena didn't start the job.") }
         val t0 = System.currentTimeMillis()
         var misses = 0
         while (true) {
@@ -42,9 +58,9 @@ class AthenaPlanner(private val baseUrl: String, private val token: String, priv
             }
             val secs = (System.currentTimeMillis() - t0) / 1000
             when (st.optString("state")) {
-                "done" -> return@withContext planner.parse(st.optJSONObject("plan") ?: throw AthenaUnavailable("Athena's plan arrived empty."), req)
-                "failed" -> throw AthenaUnavailable(st.optString("error", "Athena couldn't make the plan."))
-                else -> onStatus("Claude is drawing up the plan through Athena… ${secs / 60}:${"%02d".format(secs % 60)}")
+                "done" -> return@withContext st.optJSONObject("plan") ?: throw AthenaUnavailable("Athena's answer arrived empty.")
+                "failed" -> throw AthenaUnavailable(st.optString("error", failed))
+                else -> onWait(secs)
             }
             // Athena gives up at 20 minutes; a little longer here so its own answer gets through
             if (secs > 22 * 60) throw AthenaUnavailable("Athena took too long.")

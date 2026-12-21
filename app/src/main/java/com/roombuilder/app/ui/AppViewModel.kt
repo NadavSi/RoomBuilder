@@ -279,6 +279,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveMaterials(m)
     }
 
+    // ---------------- printing ----------------
+
+    /** What printing the materials list is doing now ("Translating into Hebrew…"), or null. */
+    var printStatus by mutableStateOf<String?>(null)
+        private set
+    private val hebrew by lazy { com.roombuilder.app.engine.TranslationCache(getApplication()) }
+
+    /**
+     * Prints the materials list, or shares it as a PDF. In Hebrew, the plan's own words that the phone has no
+     * Hebrew for (Claude's part names and notes, your woods' names) are translated by Claude first, once: the
+     * answers are kept. Without Claude, or if it fails, those words stay in English and a message says so.
+     * [context] must be an Activity, for the print dialog.
+     */
+    fun printMaterials(context: android.content.Context, lang: com.roombuilder.app.export.PrintLang, share: Boolean) {
+        val p = project; val cut = cutPlan; val m = materials
+        if (printStatus != null) return
+        viewModelScope.launch {
+            var note: String? = null
+            if (lang == com.roombuilder.app.export.PrintLang.HE) {
+                val need = com.roombuilder.app.export.MaterialsPrint.untranslated(p, cut).filter { hebrew.get(it) == null }
+                if (need.isNotEmpty() && !claudeReady) {
+                    note = "Some of the plan's words stay in English: pair with Athena or add an API key in Settings to translate them."
+                } else if (need.isNotEmpty()) {
+                    printStatus = "Translating into Hebrew…"
+                    try {
+                        hebrew.putAll(com.roombuilder.app.engine.Translator.toHebrew(need, settings.apiKey, settings.model,
+                            settings.athenaUrl, settings.athenaToken) { msg -> viewModelScope.launch(Dispatchers.Main) { if (printStatus != null) printStatus = msg } })
+                    } catch (e: Exception) {
+                        note = "Couldn't translate everything (${e.message?.trimEnd('.') ?: "no answer"}), so some words stay in English."
+                    } finally {
+                        printStatus = null
+                    }
+                }
+            }
+            val ex = com.roombuilder.app.export.MaterialsPrint
+            try {
+                if (share) ex.share(context, p, cut, m, lang, hebrew::get) else ex.print(context, p, cut, m, lang, hebrew::get)
+            } catch (e: Exception) {
+                note = "Couldn't make the materials list: ${e.message}"
+            }
+            note?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+        }
+    }
+
     // ---------------- photos ----------------
 
     fun captureUri(): Uri = photos.captureUri()

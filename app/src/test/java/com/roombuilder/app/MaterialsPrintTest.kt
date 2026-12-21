@@ -6,6 +6,11 @@ import com.roombuilder.app.engine.BuildRequest
 import com.roombuilder.app.engine.CutOptimizer
 import com.roombuilder.app.engine.Templates
 import com.roombuilder.app.export.HebrewNames
+import com.roombuilder.app.export.HebrewText
+import com.roombuilder.app.engine.Translator
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
 import com.roombuilder.app.export.MaterialsPrint
 import com.roombuilder.app.export.PrintLang
 import com.roombuilder.app.model.LengthUnit
@@ -91,5 +96,90 @@ class MaterialsPrintTest {
         // unknown, or would need agreement: left in English
         assertNull(HebrewNames.part("Flux capacitor"))
         assertNull(HebrewNames.part("Upper shelf rail"))
+    }
+
+    /** Every note, hardware name and spec a template writes has Hebrew on the phone, in every unit. */
+    @Test fun everyTemplateTextHasHebrew() {
+        val m = MaterialSettings()
+        for (unit in LengthUnit.entries) {
+            Units.unit = unit
+            for (t in Templates.all) for (idea in listOf("", "with 2 doors", "5 shelves", "no back", "3 bays")) {
+                for ((w, h) in listOf(900.0 to 900.0, 2600.0 to 2400.0)) {
+                    val plan = t.build(BuildRequest(idea, w, h, 600.0, emptyList(), m))
+                    val p = Project(plan = plan)
+                    assertEquals("${t.javaClass.simpleName} in $unit", emptyList<String>(),
+                        MaterialsPrint.untranslated(p, CutOptimizer.optimize(plan.parts, m)))
+                }
+            }
+        }
+        Units.unit = LengthUnit.MM
+    }
+
+    @Test fun hebrewSentencesKeepTheirSizes() {
+        assertEquals("קבוע 300 מ״מ מתחת לתקרה. קנט בחזית.", HebrewText.text("Fixed 300 mm below the top. Edge band front."))
+        assertEquals("לחתוך ל־87.1 ס״מ כל אחד", HebrewText.text("Cut to 87.1 cm each"))
+        assertEquals("4×40 מ״מ, ראש שקוע (או קונפירמט 7×50)", HebrewText.text("4×40 mm, countersunk (or 7×50 confirmat)"))
+        assertEquals("", HebrewText.text(""))
+        // one unknown sentence makes the whole note unknown, for Claude
+        assertNull(HebrewText.text("Edge band front edge. Paint it blue."))
+    }
+
+    /** Latin words and spaced sizes in a Hebrew sentence keep their own order; brackets and commas stay Hebrew. */
+    @Test fun hebrewLinesKeepLatinRunsInOrder() {
+        val p = Paint().apply { textSize = 10f }
+        val line = MaterialsPrint.placeWords("צירים Blum Clip Top במידה 45 × 70, כל אחד", p, 1000f).single()
+        fun x(t: String) = line.single { it.text == t }.x
+        assertTrue(x("Blum") < x("Clip") && x("Clip") < x("Top"))   // read left to right
+        assertTrue(x("Top") < x("צירים"))                            // and set left of the word before them
+        assertTrue(x("45") < x("70") && x("70") < x("במידה"))
+        assertTrue(x(",") < x("70"))                                 // the comma follows, to the left
+        assertTrue(x("כל") < x(","))
+        // a number glued to a Hebrew prefix is its own left-to-right piece, just left of the prefix
+        val glued = MaterialsPrint.placeWords("חיתוכים ב־50.2° לשפה", p, 1000f).single()
+        assertEquals(listOf("חיתוכים", "ב־", "50.2°", "לשפה"), glued.map { it.text })
+        assertEquals(listOf(true, true, false, true), glued.map { it.rtl })
+        assertEquals(glued[1].x, glued[2].x + p.measureText("50.2°"), 0.01f)
+        val paren = MaterialsPrint.placeWords("חלקים (1 לאורך", p, 1000f).single()
+        assertEquals(listOf("חלקים", "(", "1", "לאורך"), paren.map { it.text })
+        assertEquals(listOf(true, true, false, true), paren.map { it.rtl })
+    }
+
+    @Test fun claudesAnswerMustCoverEveryText() {
+        val texts = listOf("Stringer", "Notch for the landing.")
+        val ok = Translator.read(texts, JSONObject().put("he", JSONArray(listOf("קורת נשיאה", "חריץ לפודסט."))))
+        assertEquals("חריץ לפודסט.", ok["Notch for the landing."])
+        try { Translator.read(texts, JSONObject().put("he", JSONArray(listOf("קורת נשיאה")))); throw AssertionError("short answer taken") }
+        catch (_: IOException) {}
+    }
+
+    /** A Claude-made stair, printed in Hebrew with Claude's translations: rendered for eyeballing. */
+    @Test fun printsClaudesWordsInHebrew() {
+        Units.unit = LengthUnit.CM
+        val m = MaterialSettings()
+        val plan = com.roombuilder.app.model.BuildPlan(
+            title = "Oak stair", summary = "", widthMm = 900.0, heightMm = 2500.0, depthMm = 3000.0,
+            parts = listOf(
+                com.roombuilder.app.model.Part("Tread", 12, 900.0, 280.0, 18.0, "Plywood", notes = "Round over the nosing with a 6 mm bit. Glue and screw down."),
+                com.roombuilder.app.model.Part("Stringer", 2, 2000.0, 250.0, 18.0, "Plywood", notes = "Slopes at 39.8° from level: plumb cuts are at 50.2° to its edge, level cuts at 39.8°."),
+            ),
+            hardware = listOf(com.roombuilder.app.model.HardwareItem("Blum Clip Top hinges", 4, "45 × 70 mm, 110°")),
+            steps = emptyList(), source = "claude",
+        )
+        val p = Project(name = "stair", plan = plan)
+        val cut = CutOptimizer.optimize(plan.parts, m)
+        val need = MaterialsPrint.untranslated(p, cut)
+        assertEquals(listOf("Round over the nosing with a 6 mm bit. Glue and screw down.", "Blum Clip Top hinges", "45 × 70 mm, 110°"), need)
+        val he = mapOf(need[0] to "לעגל את האף במקדח 6 מ״מ. להדביק ולהבריג.", need[1] to "צירי Blum Clip Top", need[2] to "45 × 70 מ״מ, 110°")
+        val out = File("build/previews/print").apply { mkdirs() }
+        var bmp: Bitmap? = null
+        var n = 0
+        MaterialsPrint.render(p, cut, m, PrintLang.HE, object : MaterialsPrint.Pages {
+            override fun begin(): Canvas {
+                n++
+                bmp = Bitmap.createBitmap(1190, 1684, Bitmap.Config.ARGB_8888)
+                return Canvas(bmp!!).apply { scale(2f, 2f) }
+            }
+            override fun end() { File(out, "stair-he-$n.png").outputStream().use { bmp!!.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        }, he::get)
     }
 }

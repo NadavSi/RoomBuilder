@@ -55,8 +55,9 @@ enum class PrintLang(val label: String) {
 object MaterialsPrint {
 
     /** Opens the phone's print dialog (which can also save a PDF). [context] must be an Activity. */
-    fun print(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang) {
-        val file = write(context, p, cut, materials, lang)
+    fun print(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
+              claude: (String) -> String? = { null }) {
+        val file = write(context, p, cut, materials, lang, claude)
         val name = file.nameWithoutExtension
         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         pm.print(name, object : PrintDocumentAdapter() {
@@ -82,8 +83,9 @@ object MaterialsPrint {
     }
 
     /** Shares the same pages as a PDF file. */
-    fun share(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang) {
-        val file = write(context, p, cut, materials, lang)
+    fun share(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
+              claude: (String) -> String? = { null }) {
+        val file = write(context, p, cut, materials, lang, claude)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
@@ -93,15 +95,16 @@ object MaterialsPrint {
         context.startActivity(Intent.createChooser(send, if (lang == PrintLang.HE) "שיתוף PDF" else "Share PDF"))
     }
 
-    private fun write(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang): File {
+    private fun write(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
+              claude: (String) -> String? = { null }): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val base = (p.plan?.title ?: p.name).replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().ifEmpty { "Build" }
         val file = File(dir, "$base - ${Txt.of(lang).fileSuffix}.pdf")
-        writePdf(p, cut, materials, lang, file)
+        writePdf(p, cut, materials, lang, file, claude)
         return file
     }
 
-    fun writePdf(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, out: File) {
+    fun writePdf(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, out: File, claude: (String) -> String? = { null }) {
         val doc = PdfDocument()
         var page: PdfDocument.Page? = null
         var n = 0
@@ -111,7 +114,7 @@ object MaterialsPrint {
                 return doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W.toInt(), PAGE_H.toInt(), n).create()).also { page = it }.canvas
             }
             override fun end() { page?.let { doc.finishPage(it) }; page = null }
-        })
+        }, claude)
         out.outputStream().use { doc.writeTo(it) }
         doc.close()
     }
@@ -139,19 +142,40 @@ object MaterialsPrint {
      * words go right to left, and each marked piece is one word, kept in its own left-to-right order.
      */
     internal fun placeWords(s: String, p: Paint, w: Float, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL): List<List<Placed>> {
-        class Word(val text: String, val spaceBefore: Boolean, val w: Float)
+        class Word(val text: String, val spaceBefore: Boolean, val w: Float, val rtl: Boolean)
         val words = mutableListOf<Word>()
         var space = false
+        fun add(t: String, rtl: Boolean) { words += Word(t, space, p.measureText(t), rtl); space = false }
+        fun hebrewWord(t: String) {
+            if (hasHebrew(t) && LATIN_RUN.containsMatchIn(t)) {
+                // a number glued to Hebrew ("ב־50.2°", "ל־87.1"): each part in its own direction, still touching
+                var at = 0
+                LATIN_RUN.findAll(t).forEach { m ->
+                    if (m.range.first > at) add(t.substring(at, m.range.first), true)
+                    add(m.value, false)
+                    at = m.range.last + 1
+                }
+                if (at < t.length) add(t.substring(at), true)
+                return
+            }
+            if (hasHebrew(t) || t.none { it.isLetterOrDigit() }) { add(t, true); return }
+            // a number or a Latin word among Hebrew: its brackets and punctuation belong to the Hebrew around it
+            val lead = t.takeWhile { it in "([{" }
+            val trail = t.drop(lead.length).takeLastWhile { it in ".,;:!?)]}" }
+            if (lead.isNotEmpty()) add(lead, true)
+            add(t.substring(lead.length, t.length - trail.length), false)
+            if (trail.isNotEmpty()) add(trail, true)
+        }
         fun hebrew(seg: String) {
             val buf = StringBuilder()
-            fun flush() { if (buf.isNotEmpty()) { words += Word(buf.toString(), space, p.measureText(buf.toString())); space = false; buf.clear() } }
+            fun flush() { if (buf.isNotEmpty()) { hebrewWord(buf.toString()); buf.clear() } }
             seg.forEach { ch -> if (ch.isWhitespace()) { flush(); space = true } else buf.append(ch) }
             flush()
         }
         fun leftToRight(seg: String) {
             if (seg.firstOrNull()?.isWhitespace() == true) space = true
             val tr = seg.trim()
-            if (tr.isNotEmpty()) { words += Word(tr, space, p.measureText(tr)); space = false }
+            if (tr.isNotEmpty()) add(tr, false)
             if (seg.lastOrNull()?.isWhitespace() == true) space = true
         }
         var last = 0
@@ -166,33 +190,77 @@ object MaterialsPrint {
             if (lines.isEmpty() || lineW + add > w) { lines += mutableListOf(wd); lineW = wd.w } else { lines.last() += wd; lineW += add }
         }
         return lines.map { ln ->
-            val total = ln.withIndex().sumOf { (i, wd) -> (wd.w + if (i > 0 && wd.spaceBefore) spaceW else 0f).toDouble() }.toFloat()
+            fun gap(i: Int) = if (i > 0 && ln[i].spaceBefore) spaceW else 0f
+            val total = ln.indices.sumOf { (ln[it].w + gap(it)).toDouble() }.toFloat()
             var right = when (align) {
                 Layout.Alignment.ALIGN_CENTER -> (w + total) / 2
                 Layout.Alignment.ALIGN_OPPOSITE -> total
                 else -> w
             }
-            ln.mapIndexed { i, wd ->
-                if (i > 0 && wd.spaceBefore) right -= spaceW
-                right -= wd.w
-                Placed(wd.text, right, hasHebrew(wd.text))
+            val out = mutableListOf<Placed>()
+            var i = 0
+            while (i < ln.size) {
+                // left-to-right words side by side ("Blum Clip Top", "180 × 60") read left to right, as one
+                var j = i
+                if (!ln[i].rtl) while (true) {
+                    j += when {
+                        j + 1 < ln.size && !ln[j + 1].rtl -> 1
+                        j + 2 < ln.size && ln[j + 1].text in JOINERS && !ln[j + 2].rtl -> 2
+                        else -> break
+                    }
+                }
+                right -= gap(i)
+                val runW = (i..j).sumOf { (ln[it].w + if (it > i) gap(it) else 0f).toDouble() }.toFloat()
+                var x = right - runW
+                for (k in i..j) {
+                    if (k > i) x += gap(k)
+                    out += Placed(ln[k].text, x, ln[k].rtl && i == j)
+                    x += ln[k].w
+                }
+                right -= runW
+                i = j + 1
             }
+            out
         }
+    }
+
+    /** A number or Latin word inside a Hebrew word: 50.2°, 4×40, 72%. */
+    private val LATIN_RUN = Regex("""[\p{IsLatin}\d](?:[\p{IsLatin}\d.,×/°%-]*[\p{IsLatin}\d°%])?""")
+
+    /** Signs that join two numbers into one size: 45 × 70, 4 + 2. */
+    private val JOINERS = setOf("×", "x", "+", "/")
+
+    /** The plan's own words that have no Hebrew on the phone: what Claude is asked to translate for a Hebrew list. */
+    fun untranslated(p: Project, cut: CutPlan?): List<String> {
+        val plan = p.plan ?: return emptyList()
+        val out = linkedSetOf<String>()
+        fun wood(name: String) { if (HebrewText.wood(name) == null) out += name.trim() }
+        fun words(s: String) { if (s.isNotBlank() && HebrewText.text(s) == null) out += s.trim() }
+        plan.parts.forEach { pt ->
+            if (HebrewNames.part(pt.name) == null) out += pt.name.trim()
+            words(pt.notes)
+            wood(pt.material)
+        }
+        plan.hardware.forEach { words(it.name); words(it.spec) }
+        cut?.sheets?.forEach { wood(it.material) }
+        cut?.bars?.forEach { b -> wood(b.material.substringBeforeLast(' ').takeIf { b.material.substringAfterLast(' ').firstOrNull()?.isDigit() == true } ?: b.material) }
+        cut?.problems?.forEach { if (HebrewText.problem(it) == null) out += it }
+        return out.filter { it.any(Char::isLetter) }
     }
 
     /** Marks a left-to-right piece of Hebrew text for [placeWords]. */
     internal fun ltrPiece(s: String) = "$LTR_OPEN$s$LTR_CLOSE"
 
     /** Draws every page onto [pages]. */
-    fun render(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, pages: Pages) {
-        Printer(Txt.of(lang), lang == PrintLang.HE, pages, materials).run(p, cut)
+    fun render(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, pages: Pages, claude: (String) -> String? = { null }) {
+        Printer(Txt.of(lang), lang == PrintLang.HE, pages, materials, claude).run(p, cut)
     }
 
     // ---------------------------------------------------------------------------------------------------------
 
     private class Col(val title: String, val weight: Float, val align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL)
 
-    private class Printer(val t: Txt, val rtl: Boolean, val pages: Pages, val materials: MaterialSettings?) {
+    private class Printer(val t: Txt, val rtl: Boolean, val pages: Pages, val materials: MaterialSettings?, val claude: (String) -> String?) {
         var c: Canvas? = null
         var y = M
         var pageNo = 0
@@ -212,8 +280,25 @@ object MaterialsPrint {
         /** Marks a left-to-right piece (sizes, "P3", a wood's name) of Hebrew text, to be kept whole and in order. */
         fun ltr(s: String): String = if (rtl && s.isNotEmpty()) ltrPiece(s) else s
 
-        /** A part's name in the page's language: in Hebrew, from [HebrewNames], else as the plan gives it. */
-        fun partName(name: String) = if (rtl) HebrewNames.part(name) ?: ltr(name) else name
+        /** A part's name in the page's language: in Hebrew, from [HebrewNames] or Claude, else as the plan gives it. */
+        fun partName(name: String) = if (rtl) HebrewNames.part(name) ?: claude(name) ?: ltr(name) else name
+
+        /** A note, hardware name or spec in the page's language; English if no Hebrew is known for it. */
+        fun words(s: String) = if (rtl && s.isNotBlank()) HebrewText.text(s) ?: claude(s) ?: ltr(s) else s
+
+        /** A wood's name in the page's language. */
+        fun wood(name: String) = if (rtl) HebrewText.wood(name) ?: claude(name) ?: ltr(name) else name
+
+        /** "18 mm Plywood", or in Hebrew "דיקט 18 מ״מ". */
+        fun sheetWood(thick: Double, name: String) =
+            if (rtl) "${wood(name)} ${ltr(thick.mm())} ${t.unit(LengthUnit.MM)}" else "${thick.mm()} mm $name"
+
+        /** A timber's material, "Pine timber 70×45": the wood's name, then its section. */
+        fun timberWood(material: String): String {
+            if (!rtl) return material
+            val section = material.substringAfterLast(' ')
+            return if (section.firstOrNull()?.isDigit() == true) "${wood(material.substringBeforeLast(' '))} ${ltr(section)}" else wood(material)
+        }
 
         fun u(mm: Double) = Units.num(mm)
         fun dims(vararg mm: Double) = ltr(mm.joinToString(" × ") { u(it) })
@@ -248,7 +333,6 @@ object MaterialsPrint {
             val plain = s.replace(LTR_OPEN.toString(), "").replace(LTR_CLOSE.toString(), "")
             return when {
                 !hasHebrew(plain) -> static(plain, p, w, if (align == Layout.Alignment.ALIGN_NORMAL) Layout.Alignment.ALIGN_OPPOSITE else align, false)
-                LTR_OPEN !in s -> static(plain, p, w, align, true)
                 else -> mixed(s, p, w, align)
             }
         }
@@ -327,24 +411,24 @@ object MaterialsPrint {
                 val rows = mutableListOf<List<String>>()
                 cut.sheets.groupBy { listOf(it.material, it.thicknessMm, it.sheetLengthMm, it.sheetWidthMm) }.forEach { (_, g) ->
                     val s = g.first()
-                    rows += listOf(ltr("${s.thicknessMm.mm()} mm ${s.material}"), t.sheet, "${dims(s.sheetLengthMm, s.sheetWidthMm)} ${t.unit(Units.unit)}", "${g.size}")
+                    rows += listOf(sheetWood(s.thicknessMm, s.material), t.sheet, "${dims(s.sheetLengthMm, s.sheetWidthMm)} ${t.unit(Units.unit)}", "${g.size}")
                 }
                 cut.bars.groupBy { it.material to it.stockLengthMm }.forEach { (k, g) ->
-                    rows += listOf(ltr(k.first), t.timber, withUnit(k.second), "${g.size}")
+                    rows += listOf(timberWood(k.first), t.timber, withUnit(k.second), "${g.size}")
                 }
                 table(listOf(Col(t.wood, 4f), Col(t.kind, 1.6f), Col(t.size, 2.4f), Col(t.qty, 1f, Layout.Alignment.ALIGN_CENTER)), rows)
                 materials?.let { text(t.allowance(withUnit(it.kerfMm), withUnit(it.edgeTrimMm)), small) }
             }
             if (cut != null && cut.problems.isNotEmpty()) {
                 heading(t.check)
-                cut.problems.forEach { text(ltr("! $it")) }
+                cut.problems.forEach { text(if (rtl) (HebrewText.problem(it) ?: claude(it))?.let { he -> "! $he" } ?: ltr("! $it") else "! $it") }
             }
 
             if (plan.hardware.isNotEmpty()) {
                 heading(t.hardware)
                 table(
                     listOf(Col(t.item, 4f), Col(t.details, 4f), Col(t.qty, 1f, Layout.Alignment.ALIGN_CENTER)),
-                    plan.hardware.map { listOf(ltr(it.name), if (it.spec.isBlank()) "" else ltr(it.spec), "${it.qty}") },
+                    plan.hardware.map { listOf(words(it.name), words(it.spec), "${it.qty}") },
                 )
             }
 
@@ -356,7 +440,7 @@ object MaterialsPrint {
                     Col(t.thickness, 1.1f, mid), Col(t.material, 2.4f), Col(t.notes, 3.4f)),
                 plan.parts.mapIndexed { i, pt ->
                     listOf(ltr("P${i + 1}"), partName(pt.name), "${pt.qty}", ltr(u(pt.lengthMm)), ltr(u(pt.widthMm)), ltr(u(pt.thicknessMm)),
-                        ltr(pt.material) + if (pt.stock == Stock.TIMBER) " (${t.timber})" else "", if (pt.notes.isBlank()) "" else ltr(pt.notes))
+                        wood(pt.material) + if (pt.stock == Stock.TIMBER) " (${t.timber})" else "", words(pt.notes))
                 },
             )
             text("${t.totalPieces}: ${plan.parts.sumOf { it.qty }}", small)
@@ -389,7 +473,7 @@ object MaterialsPrint {
             val scale = maxW / sh.sheetLengthMm.toFloat()
             val w = maxW
             val h = sh.sheetWidthMm.toFloat() * scale
-            val title = block(t.sheetTitle(index, count, ltr("${sh.thicknessMm.mm()} mm ${sh.material}"), (sh.efficiency * 100).toInt()), bold, contentW)
+            val title = block(t.sheetTitle(index, count, sheetWood(sh.thicknessMm, sh.material), (sh.efficiency * 100).toInt()), bold, contentW)
             val pieces = sh.placements.groupingBy { it.partIndex }.eachCount().toSortedMap()
             val list = block("${t.onThisSheet}: " + pieces.entries.joinToString(", ") { (i, n) -> ltr(if (n > 1) "P${i + 1} ×$n" else "P${i + 1}") }, small, contentW)
             ensure(title.height + 4f + dimBand + h + list.height + 16f)
@@ -473,7 +557,7 @@ object MaterialsPrint {
 
         fun bar(index: Int, count: Int, b: TimberBar) {
             val barH = 22f
-            val title = block(t.barTitle(index, count, ltr(b.material), withUnit(b.stockLengthMm), withUnit(b.offcutMm.coerceAtLeast(0.0))), bold, contentW)
+            val title = block(t.barTitle(index, count, timberWood(b.material), withUnit(b.stockLengthMm), withUnit(b.offcutMm.coerceAtLeast(0.0))), bold, contentW)
             ensure(title.height + barH + 16f)
             title.draw(M, y); y += title.height + 3f
             val c = canvas
