@@ -68,6 +68,8 @@ import com.roombuilder.app.ar.ArMeasureScreen
 import com.roombuilder.app.ar.MEASURE_LABELS
 import com.roombuilder.app.engine.Templates
 import com.roombuilder.app.export.Exporter
+import com.roombuilder.app.export.MaterialsPrint
+import com.roombuilder.app.export.PrintLang
 import com.roombuilder.app.model.BuildPlan
 import com.roombuilder.app.model.LengthUnit
 import com.roombuilder.app.model.MaterialSettings
@@ -497,6 +499,7 @@ fun EditorScreen(vm: AppViewModel) {
     var addMeasurement by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var printMaterials by remember { mutableStateOf(false) }
     var moveDesign by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
 
@@ -540,6 +543,7 @@ fun EditorScreen(vm: AppViewModel) {
                         DropdownMenu(expanded = share, onDismissRequest = { share = false }) {
                             DropdownMenuItem(text = { Text("Share as PDF") }, onClick = { share = false; vm.save(); Exporter.sharePdf(context, vm.project, vm.cutPlan) })
                             DropdownMenuItem(text = { Text("Share as text") }, onClick = { share = false; Exporter.shareText(context, vm.project, vm.cutPlan) })
+                            DropdownMenuItem(text = { Text("Print materials list…") }, onClick = { share = false; printMaterials = true })
                         }
                     }
                     Box {
@@ -599,6 +603,11 @@ fun EditorScreen(vm: AppViewModel) {
     )
     if (rename) RenameDialog(p.name, onDone = { vm.rename(p, it); rename = false }, onDismiss = { rename = false })
     if (moveDesign) MoveDesignDialog(vm, p, onDismiss = { moveDesign = false })
+    if (printMaterials) PrintMaterialsDialog(
+        onPrint = { lang -> printMaterials = false; vm.save(); MaterialsPrint.print(context, vm.project, vm.cutPlan, vm.materials, lang) },
+        onShare = { lang -> printMaterials = false; vm.save(); MaterialsPrint.share(context, vm.project, vm.cutPlan, vm.materials, lang) },
+        onDismiss = { printMaterials = false },
+    )
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete \"${p.name}\"?") },
@@ -1397,4 +1406,37 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
             }
         }
     }
+}
+
+/** Picks the language for the printed materials list: tables of what to buy and cut, and drawings of the cuts. */
+@Composable
+private fun PrintMaterialsDialog(onPrint: (PrintLang) -> Unit, onShare: (PrintLang) -> Unit, onDismiss: () -> Unit) {
+    var lang by rememberSaveable { mutableStateOf(PrintLang.forDevice) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Print materials list") },
+        text = {
+            Column {
+                Text("The wood and hardware to buy and every part to cut, as tables, with a drawing of the cuts on each sheet and timber length.")
+                Spacer(Modifier.height(12.dp))
+                Text("Language", style = MaterialTheme.typography.titleSmall)
+                PrintLang.entries.forEach { l ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { lang = l }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = lang == l, onClick = { lang = l })
+                        Text(l.label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPrint(lang) }) { Text("Print") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onShare(lang) }) { Text("Share PDF") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }

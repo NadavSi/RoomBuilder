@@ -12,6 +12,7 @@ Room Builder is an Android app. You photograph a space and draw measurements on 
 - **A hardware list**: screws with sizes, hinges, shelf pins, rails, brackets, wall fixings and edge-banding metres.
 - **Step-by-step build instructions.**
 - **PDF and text export**, plus saved projects.
+- **A printed materials list** in English or Hebrew: tables of the wood and hardware to buy and every part to cut, then a to-scale drawing of the cuts on each sheet and timber length (Share → Print materials list…; print it or share it as a PDF).
 
 Plans come from two sources:
 
