@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import com.roombuilder.app.engine.BuildRequest
 import com.roombuilder.app.engine.CutOptimizer
 import com.roombuilder.app.engine.Templates
+import com.roombuilder.app.export.HebrewNames
 import com.roombuilder.app.export.MaterialsPrint
 import com.roombuilder.app.export.PrintLang
 import com.roombuilder.app.model.LengthUnit
@@ -13,6 +14,8 @@ import com.roombuilder.app.model.Project
 import com.roombuilder.app.model.Units
 import android.graphics.Paint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,5 +72,24 @@ class MaterialsPrintTest {
         // too long for one line: wraps, still right to left
         val wrapped = MaterialsPrint.placeWords("לוח ${MaterialsPrint.ltrPiece("18 mm Plywood")} ניצול", p, 60f)
         assertTrue(wrapped.size > 1)
+    }
+
+    /** Every part a template makes has a Hebrew name, in all sizes and with or without doors and backs. */
+    @Test fun everyTemplatePartHasAHebrewName() {
+        val m = MaterialSettings()
+        for (t in Templates.all) for (idea in listOf("", "with 2 doors", "5 shelves", "no back")) {
+            val plan = t.build(BuildRequest(idea, 2600.0, 2400.0, 600.0, emptyList(), m))
+            plan.parts.forEach { assertNotNull("${t.javaClass.simpleName}: ${it.name}", HebrewNames.part(it.name)) }
+        }
+    }
+
+    @Test fun hebrewNamesAreMadeFromKnownOnes() {
+        assertEquals("גב (2 חלקים)", HebrewNames.part("Back panel (2 pieces)"))
+        assertEquals("מדף 3", HebrewNames.part("Shelf 3"))
+        assertEquals("דופן שמאל", HebrewNames.part("left side"))
+        assertEquals("שלח", HebrewNames.part("  Tread "))
+        // unknown, or would need agreement: left in English
+        assertNull(HebrewNames.part("Flux capacitor"))
+        assertNull(HebrewNames.part("Upper shelf rail"))
     }
 }

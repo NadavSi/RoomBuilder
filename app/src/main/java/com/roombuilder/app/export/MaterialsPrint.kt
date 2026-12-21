@@ -212,6 +212,9 @@ object MaterialsPrint {
         /** Marks a left-to-right piece (sizes, "P3", a wood's name) of Hebrew text, to be kept whole and in order. */
         fun ltr(s: String): String = if (rtl && s.isNotEmpty()) ltrPiece(s) else s
 
+        /** A part's name in the page's language: in Hebrew, from [HebrewNames], else as the plan gives it. */
+        fun partName(name: String) = if (rtl) HebrewNames.part(name) ?: ltr(name) else name
+
         fun u(mm: Double) = Units.num(mm)
         fun dims(vararg mm: Double) = ltr(mm.joinToString(" × ") { u(it) })
         fun withUnit(mm: Double) = "${ltr(u(mm))} ${t.unit(Units.unit)}"
@@ -352,7 +355,7 @@ object MaterialsPrint {
                 listOf(Col("#", 0.7f, mid), Col(t.part, 3.2f), Col(t.qty, 0.9f, mid), Col(t.length, 1.3f, mid), Col(t.width, 1.3f, mid),
                     Col(t.thickness, 1.1f, mid), Col(t.material, 2.4f), Col(t.notes, 3.4f)),
                 plan.parts.mapIndexed { i, pt ->
-                    listOf(ltr("P${i + 1}"), ltr(pt.name), "${pt.qty}", ltr(u(pt.lengthMm)), ltr(u(pt.widthMm)), ltr(u(pt.thicknessMm)),
+                    listOf(ltr("P${i + 1}"), partName(pt.name), "${pt.qty}", ltr(u(pt.lengthMm)), ltr(u(pt.widthMm)), ltr(u(pt.thicknessMm)),
                         ltr(pt.material) + if (pt.stock == Stock.TIMBER) " (${t.timber})" else "", if (pt.notes.isBlank()) "" else ltr(pt.notes))
                 },
             )
