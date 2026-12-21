@@ -288,17 +288,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Prints the materials list, or shares it as a PDF. In Hebrew, the plan's own words that the phone has no
-     * Hebrew for (Claude's part names and notes, your woods' names) are translated by Claude first, once: the
+     * Hebrew for (Claude's part names, notes and steps, your woods' names) are translated by Claude first, once: the
      * answers are kept. Without Claude, or if it fails, those words stay in English and a message says so.
      * [context] must be an Activity, for the print dialog.
      */
-    fun printMaterials(context: android.content.Context, lang: com.roombuilder.app.export.PrintLang, share: Boolean) {
+    fun printMaterials(context: android.content.Context, lang: com.roombuilder.app.export.PrintLang, share: Boolean, withSteps: Boolean = true) {
         val p = project; val cut = cutPlan; val m = materials
         if (printStatus != null) return
         viewModelScope.launch {
             var note: String? = null
             if (lang == com.roombuilder.app.export.PrintLang.HE) {
-                val need = com.roombuilder.app.export.MaterialsPrint.untranslated(p, cut).filter { hebrew.get(it) == null }
+                val need = com.roombuilder.app.export.MaterialsPrint.untranslated(p, cut, withSteps).filter { hebrew.get(it) == null }
                 if (need.isNotEmpty() && !claudeReady) {
                     note = "Some of the plan's words stay in English: pair with Athena or add an API key in Settings to translate them."
                 } else if (need.isNotEmpty()) {
@@ -315,7 +315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val ex = com.roombuilder.app.export.MaterialsPrint
             try {
-                if (share) ex.share(context, p, cut, m, lang, hebrew::get) else ex.print(context, p, cut, m, lang, hebrew::get)
+                if (share) ex.share(context, p, cut, m, lang, hebrew::get, withSteps) else ex.print(context, p, cut, m, lang, hebrew::get, withSteps)
             } catch (e: Exception) {
                 note = "Couldn't make the materials list: ${e.message}"
             }

@@ -54,6 +54,81 @@ object HebrewText {
         "Slopes at {0}° from level: plumb cuts are at {1}° to its edge, level cuts at {2}°" to
             "שיפוע של {0}° מהאופק: חיתוכים אנכיים ב־{1}° לשפה, חיתוכים אופקיים ב־{2}°",
 
+        // ---- build steps ----
+        "Cut all parts using the cut layouts" to "לחתוך את כל החלקים לפי תרשימי החיתוך",
+        "Label each part with its P-number in pencil" to "לסמן כל חלק במספר ה־P שלו בעיפרון",
+        "Apply edge banding to the front edges listed in the parts table, then trim flush" to
+            "להדביק קנט לשפות החזית שמופיעות ברשימת החלקים, ואז לגזום בקו הלוח",
+        "Drill {0} shelf-pin holes on the inside of the sides: two rows, {1} in from front and back, every {2}" to
+            "לקדוח חורים של {0} לפיני מדף בצד הפנימי של הדפנות: שתי שורות, {1} פנימה מהחזית ומהגב, כל {2}",
+        "Drill {0} shelf-pin holes on the inside of the sides and both faces of the dividers: two rows, {1} in from front and back, every {2}" to
+            "לקדוח חורים של {0} לפיני מדף בצד הפנימי של הדפנות ובשני צדי המחיצות: שתי שורות, {1} פנימה מהחזית ומהגב, כל {2}",
+        "Use a scrap jig so every row matches" to "להשתמש בשבלונה משארית כדי שכל השורות יתאימו",
+        "Screw the plinth front and rear rail under the bottom panel" to "להבריג את הצוקל הקדמי והאחורי מתחת לתחתית",
+        "Glue and screw the sides to the top and to the bottom/plinth assembly (pre-drill and countersink)" to
+            "להדביק ולהבריג את הדפנות לתקרה ולמכלול התחתית והצוקל (לקדוח קדח מוביל ולשקע)",
+        "Fit the divider(s): measure {0} bays from the inside of each side, then screw through top and bottom" to
+            "להתקין את המחיצות: למדוד תאים של {0} מהצד הפנימי של כל דופן, ואז להבריג דרך התקרה והתחתית",
+        "Check the frame is square by measuring both diagonals – they must match" to
+            "לבדוק שהגוף בזווית ישרה במדידת שני האלכסונים – הם חייבים להיות שווים",
+        "Lay the unit face-down, square it (equal diagonals), then screw on the back panel every {0}" to
+            "להשכיב את היחידה על החזית, ליישר אותה (אלכסונים שווים), ואז להבריג את הגב כל {0}",
+        "Without a back the unit can rack – add a rear top rail and fix it firmly to the wall" to
+            "בלי גב היחידה עלולה להתעוות – להוסיף קורה עליונה מאחור ולקבע אותה היטב לקיר",
+        "Stand it up, fix it to the wall with the anti-tip brackets, then insert pins and shelves" to
+            "להעמיד, לקבע לקיר בזוויות נגד נפילה, ואז להכניס פינים ומדפים",
+        "Stand it up, fix it to the wall with the anti-tip brackets" to "להעמיד ולקבע לקיר בזוויות נגד נפילה",
+        "Cut all parts from the cut layouts and label them with their P-numbers" to "לחתוך את כל החלקים לפי תרשימי החיתוך ולסמן אותם במספרי ה־P",
+        "Edge band the sides, shelves and all four edges of each door" to "להדביק קנט לדפנות, למדפים ולכל ארבע השפות של כל דלת",
+        "Drill shelf-pin holes inside the sides" to "לקדוח חורים לפיני מדף בצד הפנימי של הדפנות",
+        "Drill shelf-pin holes inside the sides and dividers" to "לקדוח חורים לפיני מדף בצד הפנימי של הדפנות ובמחיצות",
+        "Drill {0} hinge cups in the doors, {1} from the hinge edge, {2} per door ({3} from top and bottom, rest evenly spaced)" to
+            "לקדוח קדחי צירים של {0} בדלתות, {1} משפת הצירים, {2} לכל דלת ({3} מלמעלה ומלמטה, השאר במרווחים שווים)",
+        "Assemble plinth, bottom, sides and top with glue and screws" to "להרכיב צוקל, תחתית, דפנות ותקרה בדבק ובברגים",
+        "Check diagonals for square" to "לבדוק זווית ישרה במדידת האלכסונים",
+        "Screw on the back panel to lock the carcass square" to "להבריג את הגב כדי לנעול את הגוף בזווית ישרה",
+        "Mount the hinge plates on the sides, clip doors on, and adjust the hinges for even {0} gaps" to
+            "להרכיב את פלטות הצירים על הדפנות, להלביש את הדלתות, ולכוונן את הצירים למרווחים שווים של {0}",
+        "Fit handles, fix the cabinet to the wall, insert shelves" to "להתקין ידיות, לקבע את הארון לקיר, להכניס מדפים",
+        "Cut all parts and label them with their P-numbers" to "לחתוך את כל החלקים ולסמן אותם במספרי ה־P",
+        "Edge band visible edges and all door edges" to "להדביק קנט לשפות הגלויות ולכל שפות הדלתות",
+        "Assemble the carcass on its back near where it will stand (it's big)" to "להרכיב את הגוף כשהוא שוכב על הגב, קרוב למקום שבו יעמוד (הוא גדול)",
+        "Fit the hat shelf in each bay {0} below the top with screws through the sides/divider" to
+            "להתקין את המדף העליון בכל תא {0} מתחת לתקרה, בברגים דרך הדפנות והמחיצה",
+        "Square the carcass (equal diagonals) and screw on the back panel" to "ליישר את הגוף (אלכסונים שווים) ולהבריג את הגב",
+        "Cut each rail to {0} and fit it on its end supports {1} below the hat shelf" to
+            "לחתוך כל מוט ל־{0} ולהתקין אותו על התושבות שלו {1} מתחת למדף העליון",
+        "Drill hinge cups, hang doors ({0} hinges each), adjust gaps, fit handles" to
+            "לקדוח קדחי צירים, לתלות דלתות ({0} צירים לכל אחת), לכוונן מרווחים, להתקין ידיות",
+        "Cut parts and label them" to "לחתוך את החלקים ולסמן אותם",
+        "Glue the two top layers face to face, screw from underneath every {0}, and clamp until dry" to
+            "להדביק את שתי שכבות המשטח פנים אל פנים, להבריג מלמטה כל {0}, ולהדק במלחציים עד שהדבק מתייבש",
+        "Sand the edges flush and edge band" to "ללטש את השפות לקו אחיד ולהדביק קנט",
+        "Screw the modesty panel and the rear rail between the two leg panels (modesty {0} back from front, rail flush at the top back)" to
+            "להבריג את פאנל ההסתרה ואת הקורה האחורית בין שתי דופנות הרגליים (פאנל ההסתרה {0} אחורה מהחזית, הקורה בקו העליון מאחור)",
+        "Check the frame is square, then flip the top upside down, centre the frame on it, and fix with corner brackets ({0} per leg, {1} along the rails)" to
+            "לבדוק שהמסגרת בזווית ישרה, ואז להפוך את המשטח, למרכז עליו את המסגרת ולקבע בזוויות ({0} לכל רגל, {1} לאורך הקורות)",
+        "Drill the cable grommet hole at rear centre, fit feet, flip upright" to "לקדוח את החור למעבר הכבלים במרכז מאחור, להתקין רגליות, להפוך לעמידה",
+        "Cut timber to length from the timber plan and sheet parts from the cut layouts" to
+            "לחתוך את הקורות לאורך לפי תוכנית הקורות, ואת חלקי הלוחות לפי תרשימי החיתוך",
+        "Build two end frames: screw a short rail between two legs at the top and at {0} up" to
+            "לבנות שתי מסגרות צד: להבריג קורה קצרה בין שתי רגליים למעלה ובגובה {0}",
+        "Join the end frames with the long rails screwed to the outside faces of the legs ({0} screws per joint, pre-drill)" to
+            "לחבר את מסגרות הצד בקורות הארוכות, מוברגות לפאה החיצונית של הרגליים ({0} ברגים לכל חיבור, עם קדח מוביל)",
+        "Notch the lower shelf around the legs and drop it onto the lower rails" to "לחרוץ את המדף התחתון סביב הרגליים ולהניח אותו על הקורות התחתונות",
+        "Glue and screw the two top layers together, then fix the top to the frame from below, {0} overhang all round" to
+            "להדביק ולהבריג את שתי שכבות המשטח, ואז לקבע את המשטח למסגרת מלמטה, עם בליטה של {0} מכל הצדדים",
+        "Cut the shelf layers and glue them in pairs; clamp flat overnight" to "לחתוך את שכבות המדפים ולהדביק אותן בזוגות; להדק ישר במלחציים למשך לילה",
+        "Sand flush and edge band" to "ללטש לקו אחיד ולהדביק קנט",
+        "Mark a level line for each shelf, about {0} apart over a {1} zone" to "לסמן קו מפולס לכל מדף, במרווחים של כ־{0} לאורך {1}",
+        "Fix the brackets on each line: {0} per shelf, evenly spaced, ending {1} from each end" to
+            "לקבע את התושבות על כל קו: {0} לכל מדף, במרווחים שווים, האחרונות {1} מכל קצה",
+        "Check for pipes and cables before drilling" to "לבדוק שאין צנרת וכבלים לפני הקידוח",
+        "Hold each shelf against its brackets, mark the rod positions on the back edge, and drill matching holes {0} oversize, centred in the thickness" to
+            "להצמיד כל מדף לתושבות שלו, לסמן את מקומות המוטות על השפה האחורית, ולקדוח חורים תואמים גדולים ב־{0}, במרכז העובי",
+        "Slide the shelves onto the rods" to "להשחיל את המדפים על המוטות",
+        "A dab of construction adhesive in the holes stops them pulling off" to "מעט דבק בנייה בחורים ימנע מהם להישלף",
+
         // ---- hardware ----
         "Iron-on edge banding" to "קנט להדבקה במגהץ",
         "Wood screws" to "ברגי עץ",

@@ -56,8 +56,8 @@ object MaterialsPrint {
 
     /** Opens the phone's print dialog (which can also save a PDF). [context] must be an Activity. */
     fun print(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
-              claude: (String) -> String? = { null }) {
-        val file = write(context, p, cut, materials, lang, claude)
+              claude: (String) -> String? = { null }, withSteps: Boolean = true) {
+        val file = write(context, p, cut, materials, lang, claude, withSteps)
         val name = file.nameWithoutExtension
         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         pm.print(name, object : PrintDocumentAdapter() {
@@ -84,8 +84,8 @@ object MaterialsPrint {
 
     /** Shares the same pages as a PDF file. */
     fun share(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
-              claude: (String) -> String? = { null }) {
-        val file = write(context, p, cut, materials, lang, claude)
+              claude: (String) -> String? = { null }, withSteps: Boolean = true) {
+        val file = write(context, p, cut, materials, lang, claude, withSteps)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
@@ -96,15 +96,16 @@ object MaterialsPrint {
     }
 
     private fun write(context: Context, p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang,
-              claude: (String) -> String? = { null }): File {
+              claude: (String) -> String? = { null }, withSteps: Boolean = true): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val base = (p.plan?.title ?: p.name).replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().ifEmpty { "Build" }
         val file = File(dir, "$base - ${Txt.of(lang).fileSuffix}.pdf")
-        writePdf(p, cut, materials, lang, file, claude)
+        writePdf(p, cut, materials, lang, file, claude, withSteps)
         return file
     }
 
-    fun writePdf(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, out: File, claude: (String) -> String? = { null }) {
+    fun writePdf(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, out: File, claude: (String) -> String? = { null },
+                 withSteps: Boolean = true) {
         val doc = PdfDocument()
         var page: PdfDocument.Page? = null
         var n = 0
@@ -114,7 +115,7 @@ object MaterialsPrint {
                 return doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W.toInt(), PAGE_H.toInt(), n).create()).also { page = it }.canvas
             }
             override fun end() { page?.let { doc.finishPage(it) }; page = null }
-        }, claude)
+        }, claude, withSteps)
         out.outputStream().use { doc.writeTo(it) }
         doc.close()
     }
@@ -231,7 +232,7 @@ object MaterialsPrint {
     private val JOINERS = setOf("×", "x", "+", "/")
 
     /** The plan's own words that have no Hebrew on the phone: what Claude is asked to translate for a Hebrew list. */
-    fun untranslated(p: Project, cut: CutPlan?): List<String> {
+    fun untranslated(p: Project, cut: CutPlan?, withSteps: Boolean = true): List<String> {
         val plan = p.plan ?: return emptyList()
         val out = linkedSetOf<String>()
         fun wood(name: String) { if (HebrewText.wood(name) == null) out += name.trim() }
@@ -242,6 +243,7 @@ object MaterialsPrint {
             wood(pt.material)
         }
         plan.hardware.forEach { words(it.name); words(it.spec) }
+        if (withSteps) plan.steps.forEach { words(it) }
         cut?.sheets?.forEach { wood(it.material) }
         cut?.bars?.forEach { b -> wood(b.material.substringBeforeLast(' ').takeIf { b.material.substringAfterLast(' ').firstOrNull()?.isDigit() == true } ?: b.material) }
         cut?.problems?.forEach { if (HebrewText.problem(it) == null) out += it }
@@ -252,15 +254,17 @@ object MaterialsPrint {
     internal fun ltrPiece(s: String) = "$LTR_OPEN$s$LTR_CLOSE"
 
     /** Draws every page onto [pages]. */
-    fun render(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, pages: Pages, claude: (String) -> String? = { null }) {
-        Printer(Txt.of(lang), lang == PrintLang.HE, pages, materials, claude).run(p, cut)
+    fun render(p: Project, cut: CutPlan?, materials: MaterialSettings?, lang: PrintLang, pages: Pages, claude: (String) -> String? = { null },
+               withSteps: Boolean = true) {
+        Printer(Txt.of(lang), lang == PrintLang.HE, pages, materials, claude, withSteps).run(p, cut)
     }
 
     // ---------------------------------------------------------------------------------------------------------
 
     private class Col(val title: String, val weight: Float, val align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL)
 
-    private class Printer(val t: Txt, val rtl: Boolean, val pages: Pages, val materials: MaterialSettings?, val claude: (String) -> String?) {
+    private class Printer(val t: Txt, val rtl: Boolean, val pages: Pages, val materials: MaterialSettings?, val claude: (String) -> String?,
+                          val withSteps: Boolean) {
         var c: Canvas? = null
         var y = M
         var pageNo = 0
@@ -445,6 +449,12 @@ object MaterialsPrint {
             )
             text("${t.totalPieces}: ${plan.parts.sumOf { it.qty }}", small)
 
+            // ---- how to build it ----
+            if (withSteps && plan.steps.isNotEmpty()) {
+                heading(t.steps)
+                plan.steps.forEachIndexed { i, st -> text("${i + 1}. ${words(st)}", gapAfter = 4f) }
+            }
+
             // ---- drawings ----
             if (cut != null && cut.sheets.isNotEmpty()) {
                 newPage()
@@ -603,6 +613,7 @@ object MaterialsPrint {
         val cutList: String, val part: String, val length: String, val width: String, val thickness: String,
         val material: String, val notes: String,
         val totalPieces: String,
+        val steps: String,
         val sheetDiagrams: String, val sheetNote: String,
         val sheetTitle: (i: Int, n: Int, wood: String, used: Int) -> String,
         val onThisSheet: String,
@@ -629,6 +640,7 @@ object MaterialsPrint {
                 cutList = "Cut list", part = "Part", length = "Length", width = "Width", thickness = "Thick.",
                 material = "Material", notes = "Notes",
                 totalPieces = "Pieces to cut",
+                steps = "Build steps",
                 sheetDiagrams = "Cutting diagrams: sheets",
                 sheetNote = "Drawn to scale. Pieces show their number from the cut list and length × width. Hatched areas are offcuts.",
                 sheetTitle = { i, n, w, used -> "Sheet $i of $n · $w · $used% used" },
@@ -654,6 +666,7 @@ object MaterialsPrint {
                 cutList = "רשימת חיתוך", part = "חלק", length = "אורך", width = "רוחב", thickness = "עובי",
                 material = "חומר", notes = "הערות",
                 totalPieces = "סה״כ חלקים לחיתוך",
+                steps = "שלבי הבנייה",
                 sheetDiagrams = "תרשימי חיתוך: לוחות",
                 sheetNote = "בקנה מידה. על כל חלק מסומן מספרו ברשימת החיתוך ואורך × רוחב. אזורים מקווקווים הם שאריות.",
                 sheetTitle = { i, n, w, used -> "לוח $i מתוך $n · $w · ניצול $used%" },

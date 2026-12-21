@@ -617,8 +617,8 @@ fun EditorScreen(vm: AppViewModel) {
         )
     }
     if (printMaterials) PrintMaterialsDialog(
-        onPrint = { lang -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = false) },
-        onShare = { lang -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = true) },
+        onPrint = { lang, steps -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = false, withSteps = steps) },
+        onShare = { lang, steps -> printMaterials = false; vm.save(); vm.printMaterials(context, lang, share = true, withSteps = steps) },
         onDismiss = { printMaterials = false },
     )
     if (confirmDelete) AlertDialog(
@@ -1423,16 +1423,17 @@ fun SettingsScreen(vm: AppViewModel, onMenu: () -> Unit) {
 
 /** Picks the language for the printed materials list: tables of what to buy and cut, and drawings of the cuts. */
 @Composable
-private fun PrintMaterialsDialog(onPrint: (PrintLang) -> Unit, onShare: (PrintLang) -> Unit, onDismiss: () -> Unit) {
+private fun PrintMaterialsDialog(onPrint: (PrintLang, Boolean) -> Unit, onShare: (PrintLang, Boolean) -> Unit, onDismiss: () -> Unit) {
     var lang by rememberSaveable { mutableStateOf(PrintLang.forDevice) }
+    var steps by rememberSaveable { mutableStateOf(true) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Print materials list") },
         text = {
             Column {
-                Text("The wood and hardware to buy and every part to cut, as tables, with a drawing of the cuts on each sheet and timber length.")
+                Text("The wood and hardware to buy and every part to cut, as tables, with a drawing of the cuts on each sheet and timber length, and the build steps.")
                 Spacer(Modifier.height(6.dp))
-                Text("In Hebrew, words of the plan the app has no Hebrew for (Claude's names and notes, your own woods) are translated by Claude first.",
+                Text("In Hebrew, words of the plan the app has no Hebrew for (Claude's names, notes and steps, your own woods) are translated by Claude first.",
                     style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
                 Text("Language", style = MaterialTheme.typography.titleSmall)
@@ -1445,12 +1446,20 @@ private fun PrintMaterialsDialog(onPrint: (PrintLang) -> Unit, onShare: (PrintLa
                         Text(l.label)
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable { steps = !steps }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = steps, onCheckedChange = { steps = it })
+                    Text("Include the build steps")
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onPrint(lang) }) { Text("Print") } },
+        confirmButton = { TextButton(onClick = { onPrint(lang, steps) }) { Text("Print") } },
         dismissButton = {
             Row {
-                TextButton(onClick = { onShare(lang) }) { Text("Share PDF") }
+                TextButton(onClick = { onShare(lang, steps) }) { Text("Share PDF") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         },
